@@ -1,0 +1,5 @@
+events: last batch planned 402 (at 23:01:05 UTC), last committed 401
+  in flight: batch 402, 2 file(s): events_001433_20261219T230100.csv, events_001434_20261219T230103.csv
+  its PostgreSQL transaction had not committed: on restart Spark reruns the batch and inserts its rows once
+scoreboard: last batch planned 78 (at 23:01:00 UTC), last committed 78
+  nothing in flight: every planned batch finished
