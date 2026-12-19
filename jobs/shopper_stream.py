@@ -15,6 +15,7 @@ saved state (incident drill 2) leaves the events query's position untouched.
 
 import logging
 import os
+from functools import partial
 from pathlib import Path
 
 import psycopg
@@ -41,6 +42,12 @@ SCOREBOARD_WINDOW = "1 minute"
 # minute. The feed's late events run to about 25 minutes, then jump to hours
 # (data_findings.md, finding 5); see the late-data ADR.
 LATE_EVENT_ALLOWANCE = "30 minutes"
+# The scoreboard's query name, checkpoint folder and table. A change to how the
+# scoreboard is counted that its saved state cannot absorb (incident drill 2)
+# ships under new names, so the new version rebuilds from the landed files
+# beside the old one instead of over it (runbook.md, "Drill 2").
+SCOREBOARD_QUERY = "scoreboard"
+SCOREBOARD_TABLE = "category_scoreboard"
 # Local mode on the two cores the container is given: one shuffle partition
 # per core, instead of Spark's 200, keeps each small batch quick.
 SHUFFLE_PARTITIONS = 2
@@ -120,10 +127,10 @@ def main() -> None:
         .start()
     )
     scoreboard = (
-        category_counts(accepted_events(cleaned)).writeStream.queryName("scoreboard")
+        category_counts(accepted_events(cleaned)).writeStream.queryName(SCOREBOARD_QUERY)
         .outputMode("update")
-        .foreachBatch(write_scoreboard_batch)
-        .option("checkpointLocation", str(checkpoints / "scoreboard"))
+        .foreachBatch(partial(write_scoreboard_batch, table=SCOREBOARD_TABLE))
+        .option("checkpointLocation", str(checkpoints / SCOREBOARD_QUERY))
         .trigger(processingTime=SCOREBOARD_TRIGGER)
         .start()
     )

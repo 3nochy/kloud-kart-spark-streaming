@@ -6,6 +6,7 @@
 # Runtime data: the feed and Spark's checkpoints are rebuilt from the cohort name
 landing/
 checkpoints/
+logs/
 
 # Python
 __pycache__/

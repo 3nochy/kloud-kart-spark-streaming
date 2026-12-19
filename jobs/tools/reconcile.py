@@ -80,10 +80,10 @@ def read_landing(landing, catalog):
     return events, rejects, files, rows
 
 
-def scoreboard_batches(checkpoints):
+def scoreboard_batches(checkpoints, query):
     """File name to the scoreboard batch that read it, from the query's file-source log."""
     batch_of = {}
-    for log in (checkpoints / "scoreboard" / "sources" / "0").iterdir():
+    for log in (checkpoints / query / "sources" / "0").iterdir():
         # Hidden .crc files beside each log entry are Spark's binary checksums.
         if log.name.startswith("."):
             continue
@@ -119,20 +119,19 @@ def naive_utc(stamp):
     return stamp.astimezone(timezone.utc).replace(tzinfo=None) if stamp else None
 
 
-def read_database():
+def read_database(query, table):
     with psycopg.connect() as connection:
-        query = connection.execute
+        run = connection.execute
         catalog = {row[0]: (row[1], str(row[2])) for row in
-                   query("SELECT product_id, category, unit_price_ghs FROM product_catalog")}
-        event_keys = dict(query("SELECT event_key, event_type FROM shopper_events"))
-        reject_keys = {row[0] for row in query("SELECT quarantine_key FROM quarantined_rows")}
-        files = dict(query("SELECT source_file, rows_read FROM ingested_files"))
-        watermarks = {row[0]: naive_utc(row[1]) for row in query(
-            "SELECT batch_id, watermark FROM stream_progress WHERE query_name = 'scoreboard'")}
+                   run("SELECT product_id, category, unit_price_ghs FROM product_catalog")}
+        event_keys = dict(run("SELECT event_key, event_type FROM shopper_events"))
+        reject_keys = {row[0] for row in run("SELECT quarantine_key FROM quarantined_rows")}
+        files = dict(run("SELECT source_file, rows_read FROM ingested_files"))
+        watermarks = {row[0]: naive_utc(row[1]) for row in run(
+            "SELECT batch_id, watermark FROM stream_progress WHERE query_name = %s", (query,))}
         board = Counter()
-        for minute, category, views, cart_adds, purchases in query(
-                "SELECT window_start, category, views, cart_adds, purchases "
-                "FROM category_scoreboard"):
+        for minute, category, views, cart_adds, purchases in run(
+                f"SELECT window_start, category, views, cart_adds, purchases FROM {table}"):
             for column, count in (("views", views), ("cart_adds", cart_adds),
                                   ("purchases", purchases)):
                 if count:
@@ -145,8 +144,8 @@ def check(results, name, passed, detail):
     print(f"  {'PASS' if passed else 'FAIL'}  {name}: {detail}")
 
 
-def reconcile(landing, checkpoints):
-    catalog, db_events, db_rejects, db_files, watermarks, board = read_database()
+def reconcile(landing, checkpoints, query, table):
+    catalog, db_events, db_rejects, db_files, watermarks, board = read_database(query, table)
     events, rejects, files, rows = read_landing(landing, catalog)
     print(f"Reconciled at {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC")
     print(f"Landing folder: {len(files):,} files, {rows:,} rows; expected "
@@ -173,9 +172,9 @@ def reconcile(landing, checkpoints):
           f"{len(db_files):,} files; {len(unloaded):,} not loaded {unloaded[:3]}, "
           f"{len(wrong):,} with a different row count")
 
-    print("\nScoreboard")
-    expected, too_late, unknown = expected_scoreboard(events, scoreboard_batches(checkpoints),
-                                                      watermarks)
+    print(f"\nScoreboard: query {query}, table {table}")
+    expected, too_late, unknown = expected_scoreboard(
+        events, scoreboard_batches(checkpoints, query), watermarks)
     if unknown:
         check(results, "batches known", False, f"no scoreboard batch or watermark for "
               f"{len(unknown):,}: {sorted(unknown)[:3]}")
@@ -204,11 +203,16 @@ def main():
     parser.add_argument("--landing", type=Path, required=True, help="folder of events_*.csv")
     parser.add_argument("--checkpoints", type=Path, required=True,
                         help="the job's checkpoint folder")
+    parser.add_argument("--scoreboard-query", default="scoreboard",
+                        help="the scoreboard query's name, also its checkpoint folder")
+    parser.add_argument("--scoreboard-table", default="category_scoreboard",
+                        help="the table that query writes")
     args = parser.parse_args()
     for folder in (args.landing, args.checkpoints):
         if not folder.is_dir():
             parser.error(f"{folder} is not a folder")
-    sys.exit(0 if reconcile(args.landing, args.checkpoints) else 1)
+    sys.exit(0 if reconcile(args.landing, args.checkpoints, args.scoreboard_query,
+                            args.scoreboard_table) else 1)
 
 
 if __name__ == "__main__":

@@ -80,6 +80,9 @@ services:
     volumes:
       - ${LANDING_DIR:-./landing}:/opt/kloudkart/landing
       - ${CHECKPOINT_DIR:-./checkpoints}:/opt/kloudkart/checkpoints
+      # The streaming job's log, kept on the machine so it outlives the
+      # container and is in the same place whoever started the job.
+      - ${LOG_DIR:-./logs}:/opt/kloudkart/logs
       - ./jobs:/opt/kloudkart/jobs
       - ./event_generator.py:/opt/kloudkart/event_generator.py:ro
     ports:

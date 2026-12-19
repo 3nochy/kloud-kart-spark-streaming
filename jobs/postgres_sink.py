@@ -116,8 +116,8 @@ def write_event_batch(cleaned: DataFrame, batch_id: int) -> None:
              time.monotonic() - started)
 
 
-def write_scoreboard_batch(counts: DataFrame, batch_id: int) -> None:
-    """Replace the counts of every minute and category this batch changed."""
+def write_scoreboard_batch(counts: DataFrame, batch_id: int, table: str) -> None:
+    """Replace, in table, the counts of every minute and category this batch changed."""
     rows = rows_for_copy(counts, SCOREBOARD_COLUMNS)
     if not rows:
         return
@@ -125,7 +125,7 @@ def write_scoreboard_batch(counts: DataFrame, batch_id: int) -> None:
     def write() -> None:
         with psycopg.connect() as connection, connection.cursor() as cursor:
             cursor.executemany(
-                f"INSERT INTO category_scoreboard ({', '.join(SCOREBOARD_COLUMNS)}) "
+                f"INSERT INTO {table} ({', '.join(SCOREBOARD_COLUMNS)}) "
                 "VALUES (%s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (window_start, category) DO UPDATE SET "
                 "views = EXCLUDED.views, cart_adds = EXCLUDED.cart_adds, "
