@@ -17,11 +17,15 @@ import logging
 import os
 from pathlib import Path
 
+import psycopg
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql.streaming import StreamingQueryListener
 
 from feed_rules import accepted_events, clean_feed, read_feed_lines
-from postgres_sink import load_catalog, write_event_batch, write_scoreboard_batch
+from postgres_sink import (
+    load_catalog, record_progress, write_event_batch, write_scoreboard_batch,
+)
 
 LOG = logging.getLogger("kloudkart.shopper_stream")
 
@@ -40,6 +44,31 @@ LATE_EVENT_ALLOWANCE = "30 minutes"
 # Local mode on the two cores the container is given: one shuffle partition
 # per core, instead of Spark's 200, keeps each small batch quick.
 SHUFFLE_PARTITIONS = 2
+
+
+class ProgressRecorder(StreamingQueryListener):
+    """Store each finished batch's progress report in stream_progress."""
+
+    def onQueryStarted(self, event) -> None:
+        LOG.info("query %s started (run %s)", event.name, event.runId)
+
+    def onQueryProgress(self, event) -> None:
+        progress = event.progress
+        try:
+            record_progress(progress.name, progress.batchId, progress.timestamp,
+                            progress.eventTime.get("watermark"), progress.numInputRows,
+                            progress.durationMs.get("triggerExecution", 0))
+        except psycopg.Error:
+            # The record is diagnostic; losing one must not stop events loading.
+            # reconcile.py reports any scoreboard batch whose record is missing.
+            LOG.warning("could not record progress of %s batch %d",
+                        progress.name, progress.batchId, exc_info=True)
+
+    def onQueryIdle(self, event) -> None:
+        """Nothing to record when no new file has landed."""
+
+    def onQueryTerminated(self, event) -> None:
+        LOG.info("query %s terminated: %s", event.id, event.exception or "stopped")
 
 
 def category_counts(accepted: DataFrame) -> DataFrame:
@@ -79,6 +108,7 @@ def main() -> None:
         .getOrCreate()
     )
 
+    spark.streams.addListener(ProgressRecorder())
     catalog = spark.createDataFrame(load_catalog(), "product_id STRING, category STRING")
     cleaned = clean_feed(read_feed_lines(spark, landing_dir), catalog)
 

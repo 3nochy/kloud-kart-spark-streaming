@@ -134,3 +134,16 @@ def write_scoreboard_batch(counts: DataFrame, batch_id: int) -> None:
 
     with_retries(write, f"scoreboard batch {batch_id}")
     LOG.info("scoreboard batch %d: %d minute-category rows updated", batch_id, len(rows))
+
+
+def record_progress(query_name: str, batch_id: int, started_at: str, watermark: str | None,
+                    input_rows: int, duration_ms: int) -> None:
+    """Keep one row per batch; a batch replayed after a crash overwrites its first report."""
+    with psycopg.connect() as connection:
+        connection.execute(
+            "INSERT INTO stream_progress (query_name, batch_id, batch_started_at, watermark, "
+            "input_rows, duration_ms) VALUES (%s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (query_name, batch_id) DO UPDATE SET "
+            "batch_started_at = EXCLUDED.batch_started_at, watermark = EXCLUDED.watermark, "
+            "input_rows = EXCLUDED.input_rows, duration_ms = EXCLUDED.duration_ms",
+            (query_name, batch_id, started_at, watermark, input_rows, duration_ms))

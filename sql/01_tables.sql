@@ -91,3 +91,17 @@ SELECT
                                                                   AS revenue_ghs
 FROM shopper_events
 GROUP BY 1, 2;
+
+-- One row per micro-batch of each query, from Spark's progress reports. The
+-- scoreboard's watermark per batch is what reconcile.py needs to prove which
+-- late events the scoreboard was right to leave out; Spark's own copy is
+-- deleted after 100 batches.
+CREATE TABLE IF NOT EXISTS stream_progress (
+    query_name        text          NOT NULL,
+    batch_id          bigint        NOT NULL,
+    batch_started_at  timestamptz   NOT NULL,
+    watermark         timestamptz,
+    input_rows        bigint        NOT NULL CHECK (input_rows >= 0),
+    duration_ms       bigint        NOT NULL CHECK (duration_ms >= 0),
+    PRIMARY KEY (query_name, batch_id)
+);
