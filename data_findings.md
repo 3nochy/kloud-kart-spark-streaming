@@ -126,6 +126,30 @@ The quarantine table stores 441 of the 443 quarantined rows: 2 of the 30 rows qu
 - **Effect if uncaught:** no effect on counts or revenue; a city report would show 18 cities instead of 9.
 - **Handling:** the text before the comma is kept as the city.
 
+## The re-upload incident, replayed
+
+Last month's outage re-sent a whole afternoon of files. The generator reproduces it:
+
+    python3 event_generator.py --replay <landing folder> --out <landing folder>
+
+- **What it does:** it re-sent the second half of everything that had landed, 240 files (sequences 242 to 483), over 97 seconds. Every copy is byte-identical to its original but arrives **under a new name** with a new sequence number and time, for example `events_000242_20261219T105302.csv` as `events_000484_20261219T115550.csv`.
+- **Effect if uncaught:** a reader that remembers which file names it has read takes every copy as new. Here that would have loaded 19,230 rows a second time (57,227 rows in the folder after the replay, 37,997 before) and doubled the afternoon's purchases.
+- **Handling:** events and quarantined rows are keyed on their content, not their file, so the copies change nothing. The scoreboard drops a copy it has seen within the last 30 minutes and ignores anything older than its watermark.
+- **Proof:** [jobs/tools/reconcile.py](jobs/tools/reconcile.py) recomputes every key from the files without the job's code and compares them with the tables.
+
+| | Before the replay | After the replay |
+|---|---:|---:|
+| Files in the landing folder | 480 | 720 |
+| Rows in the files | 37,997 | 57,227 |
+| Distinct events stored (expected) | 37,202 (37,202) | 37,202 (37,202) |
+| Quarantined lines stored (expected) | 520 (520) | 520 (520) |
+| Scoreboard counts that differ from expected | 0 of 736 | 0 of 736 |
+| Evidence | [reconcile_before_replay.txt](evidence/reconcile_before_replay.txt) | [reconcile_after_replay.txt](evidence/reconcile_after_replay.txt) |
+
+These counts cover every run in the folder at the time, not only the normal run profiled above: two short live runs had landed after it.
+
+A further 2-minute live run then sent events late enough to pass the scoreboard's watermark. The scoreboard left out exactly the 16 views the rule predicts and nothing else, while the raw table kept them: 34,090 views stored, 34,074 on the scoreboard ([reconcile_live_late_events.txt](evidence/reconcile_live_late_events.txt)).
+
 ## Things that look wrong but are not
 
 | What | Rows | Why it is left alone |
