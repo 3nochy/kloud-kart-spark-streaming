@@ -1,0 +1,51 @@
+Freshness alert demonstration, 2026-12-19 (UTC)
+Spark container paused 22:43:27, unpaused 22:45:27, during a 6-minute feed
+Command: docker compose pause spark; then docker compose unpause spark
+
+== Emails received by Mailpit (GET http://localhost:8025/api/v1/messages)
+--- received 2026-12-19T22:44:03.402Z
+To: data-oncall@kloudkart.example
+Subject: [FIRING] Kloud Kart shopper data is 36 s old (target 30 s)
+
+12 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 36 s ago.
+Last file loaded: events_001316_20261219T224321.csv at 2026-12-19 22:43:25 UTC
+
+What to do first (runbook.md, "The freshness alert fired"):
+  1. Is the job running?   docker compose exec spark pgrep -af shopper_stream.py
+  2. If not, start it as in runbook.md, "Start the job". Its checkpoints make a
+     restart safe: nothing is lost or counted twice.
+  3. If it is running, read the last lines of its log for an error or a batch
+     that has not finished, and follow runbook.md, "Running but slow".
+
+--- received 2026-12-19T22:46:14.601Z
+To: data-oncall@kloudkart.example
+Subject: [RESOLVED] Kloud Kart shopper data is fresh again
+
+Fresh again at 2026-12-19 22:46:14 UTC: slowest file loaded since the last check took 5.0 s.
+Stale from 22:44:03 UTC for 131 s; worst lag 127 s.
+Last file loaded: events_001371_20261219T224606.csv at 2026-12-19 22:46:10 UTC
+
+== freshness_alerts
+ alert_id |           fired_at           |          resolved_at          | worst_lag_seconds |       last_notified_at       
+----------+------------------------------+-------------------------------+-------------------+------------------------------
+        1 | 2026-12-19 22:44:03.38763+00 | 2026-12-19 22:46:14.595389+00 |             126.7 | 2026-12-19 22:44:03.38763+00
+(1 row)
+
+== Alerter log for the incident (docker compose logs freshness-alert)
+2026-12-19 22:43:23,119 INFO kloudkart.freshness_alert lag 5.6 s (slowest file loaded since the last check took 5.6 s)
+2026-12-19 22:44:03,388 INFO kloudkart.freshness_alert lag 35.9 s (12 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 36 s ago) STALE
+2026-12-19 22:44:03,403 INFO kloudkart.freshness_alert sent: [FIRING] Kloud Kart shopper data is 36 s old (target 30 s)
+2026-12-19 22:44:13,467 INFO kloudkart.freshness_alert lag 45.9 s (16 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 46 s ago) STALE
+2026-12-19 22:44:23,567 INFO kloudkart.freshness_alert lag 56.0 s (19 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 56 s ago) STALE
+2026-12-19 22:44:33,612 INFO kloudkart.freshness_alert lag 66.1 s (22 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 66 s ago) STALE
+2026-12-19 22:44:43,674 INFO kloudkart.freshness_alert lag 76.1 s (26 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 76 s ago) STALE
+2026-12-19 22:44:53,766 INFO kloudkart.freshness_alert lag 86.2 s (29 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 86 s ago) STALE
+2026-12-19 22:45:03,874 INFO kloudkart.freshness_alert lag 96.3 s (33 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 96 s ago) STALE
+2026-12-19 22:45:13,983 INFO kloudkart.freshness_alert lag 106.4 s (36 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 106 s ago) STALE
+2026-12-19 22:45:24,165 INFO kloudkart.freshness_alert lag 116.6 s (39 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 117 s ago) STALE
+2026-12-19 22:45:34,260 INFO kloudkart.freshness_alert lag 126.7 s (43 file(s) not yet queryable; the oldest, events_001318_20261219T224327.csv, landed 127 s ago) STALE
+2026-12-19 22:45:44,379 INFO kloudkart.freshness_alert lag 126.7 s (slowest file loaded since the last check took 126.7 s) STALE
+2026-12-19 22:45:54,460 INFO kloudkart.freshness_alert lag 5.2 s (slowest file loaded since the last check took 5.2 s)
+2026-12-19 22:46:04,568 INFO kloudkart.freshness_alert lag 4.6 s (slowest file loaded since the last check took 4.6 s)
+2026-12-19 22:46:14,596 INFO kloudkart.freshness_alert lag 5.0 s (slowest file loaded since the last check took 5.0 s)
+2026-12-19 22:46:14,602 INFO kloudkart.freshness_alert sent: [RESOLVED] Kloud Kart shopper data is fresh again
