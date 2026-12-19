@@ -105,3 +105,18 @@ CREATE TABLE IF NOT EXISTS stream_progress (
     duration_ms       bigint        NOT NULL CHECK (duration_ms >= 0),
     PRIMARY KEY (query_name, batch_id)
 );
+
+-- One row per freshness incident, written by jobs/freshness_alert.py. Keeping
+-- the state here means a restarted alerter neither repeats nor forgets an
+-- open alert, and the history gives the post-mortem its timestamps.
+CREATE TABLE IF NOT EXISTS freshness_alerts (
+    alert_id           bigserial     PRIMARY KEY,
+    fired_at           timestamptz   NOT NULL,
+    resolved_at        timestamptz,
+    worst_lag_seconds  numeric(9, 1) NOT NULL CHECK (worst_lag_seconds > 0),
+    last_notified_at   timestamptz   NOT NULL
+);
+
+-- At most one incident is open at a time.
+CREATE UNIQUE INDEX IF NOT EXISTS freshness_alerts_one_open
+    ON freshness_alerts ((resolved_at IS NULL)) WHERE resolved_at IS NULL;

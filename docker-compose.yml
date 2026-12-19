@@ -123,6 +123,35 @@ services:
       - "${MAILPIT_UI_PORT:-8025}:8025"    # web UI: the inbox
       - "${MAILPIT_SMTP_PORT:-1025}:1025"  # SMTP, for an alert sent from your machine
 
+  # The freshness alert (jobs/freshness_alert.py): its own small container, so
+  # it keeps watching when the streaming job dies, restarted by Docker if it
+  # stops. Started with the alerts profile, beside Mailpit, which receives it.
+  freshness-alert:
+    image: kloudkart-spark:4.1.3
+    profiles: ["alerts"]
+    depends_on:
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+    cpus: 0.25
+    mem_limit: 256m
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: ${PGDATABASE:-kloudkart}
+      PGUSER: ${PGUSER:-kloudkart}
+      PGPASSWORD: ${PGPASSWORD:?set PGPASSWORD in .env}
+      LANDING_DIR: /opt/kloudkart/landing
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-data-oncall@kloudkart.example}
+    volumes:
+      - ${LANDING_DIR:-./landing}:/opt/kloudkart/landing:ro
+      - ./jobs:/opt/kloudkart/jobs:ro
+    command: ["python3", "/opt/kloudkart/jobs/freshness_alert.py"]
+
 volumes:
   pgdata:
   redpanda:
