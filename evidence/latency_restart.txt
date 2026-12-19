@@ -1,0 +1,15 @@
+Window 2026-12-19 21:36:56 to 21:42:57 UTC; spark container 2 CPUs, 4096 MiB
+Files: 120
+Landed to queryable (s): min 0.9, median 4.1, p95 77.4, p99 92.4, max 95.4, mean 15.6
+Files over 30 s: 22
+  events_001207_20261219T213856.csv  landed 21:38:56  95.4 s
+  events_001208_20261219T213859.csv  landed 21:38:59  92.4 s
+  events_001209_20261219T213902.csv  landed 21:39:02  89.4 s
+  events_001210_20261219T213905.csv  landed 21:39:05  86.4 s
+  events_001211_20261219T213908.csv  landed 21:39:08  83.4 s
+  events_001212_20261219T213911.csv  landed 21:39:11  80.4 s
+  events_001213_20261219T213914.csv  landed 21:39:14  77.4 s
+  events_001214_20261219T213917.csv  landed 21:39:17  74.4 s
+  events_001215_20261219T213920.csv  landed 21:39:20  71.4 s
+  events_001216_20261219T213923.csv  landed 21:39:23  68.4 s
+Events batches with data: 55; duration (s) median 0.9, p95 2.8, max 16.7

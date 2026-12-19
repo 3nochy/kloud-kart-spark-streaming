@@ -1,0 +1,5 @@
+Measured in the spark container: 2 CPUs, 4096 MiB; 3,000 files each; listing time is the median of 5
+folder                        write all (s)  list and stat (ms)
+/opt/kloudkart/landing                 0.32                   7
+/opt/kloudkart/jobs                   11.82                2451
+/tmp                                   0.50                  10

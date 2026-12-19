@@ -1,0 +1,5 @@
+Window 2026-12-19 21:16:07 to 21:36:09 UTC; spark container 2 CPUs, 4096 MiB
+Files: 400
+Landed to queryable (s): min 0.5, median 3.3, p95 5.8, p99 7.5, max 12.5, mean 3.5
+Files over 30 s: 0
+Events batches with data: 239; duration (s) median 0.7, p95 2.1, max 10.2
