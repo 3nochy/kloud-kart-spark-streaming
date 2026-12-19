@@ -9,9 +9,9 @@ What is wrong with the feed Kloud Kart's storefront drops into the landing folde
 | Feed | `event_generator.py --cohort cohort_1`, the normal run: one file every 3 seconds for 20 minutes, 2026-12-19 10:41:01 to 11:01:03 UTC |
 | Check | [jobs/tools/profile_feed.py](jobs/tools/profile_feed.py), standard-library Python that shares no code with the streaming job |
 | Output | [evidence/feed_profile_cohort_1.txt](evidence/feed_profile_cohort_1.txt) |
-| Command | `docker compose exec spark python3 /opt/kloudkart/jobs/tools/profile_feed.py --landing /opt/kloudkart/landing > evidence/feed_profile_cohort_1.txt` |
+| Command | `docker compose exec spark python3 /opt/kloudkart/jobs/tools/profile_feed.py --landing /opt/kloudkart/landing --through-sequence 401 > evidence/feed_profile_cohort_1.txt` |
 
-The same cohort always produces the same feed, so the run can be repeated. Every count below is in the output file.
+The same cohort always produces the same feed, so the run can be repeated. `--through-sequence 401` keeps the profile to this run's files when later runs land in the same folder. Every count below is in the output file.
 
 ## Every row accounted for
 
@@ -32,6 +32,8 @@ The run wrote 400 files (sequence 2 to 401, none missing) holding 31,657 rows, t
 Accepted rows: 26,306 + 4,036 + 872 = 31,214. Quarantined rows: 219 + 89 + 79 + 30 + 26 = 443. Together, 31,214 + 443 = 31,657, every row in the files.
 
 The 31,214 accepted rows include 228 identical copies of another accepted row. Counted once each, they are **30,986 distinct events: 26,120 views, 4,003 cart adds and 863 purchases** (31,214 − 228 = 30,986). Those are the numbers the tables must hold after this run.
+
+The quarantine table stores 441 of the 443 quarantined rows: 2 of the 30 rows quarantined for their quantity are identical copies of another, and the table keeps each distinct raw line once.
 
 ## Findings, most dangerous to revenue first
 
@@ -142,3 +144,4 @@ The 31,214 accepted rows include 228 identical copies of another accepted row. C
 - No file is empty and none starts with a byte-order mark.
 - Every `device` is one of `android`, `ios`, `desktop` or `mobile_web`.
 - Every repeated identical row sits in the same file as its copy.
+- Files appear under a hidden `.partial` name and are renamed when complete. The job reads only `events_*.csv`, so it never reads a half-written file.

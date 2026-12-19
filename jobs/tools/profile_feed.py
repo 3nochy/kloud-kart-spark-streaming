@@ -6,7 +6,11 @@ streaming job. Each row is given exactly one outcome, in the same order of
 rules the job applies, so the outcome counts add up to the rows in the files.
 
     docker compose exec spark python3 /opt/kloudkart/jobs/tools/profile_feed.py \
-        --landing /opt/kloudkart/landing > evidence/feed_profile_cohort_1.txt
+        --landing /opt/kloudkart/landing --through-sequence 401 \
+        > evidence/feed_profile_cohort_1.txt
+
+--through-sequence limits the profile to one run's files when later runs have
+landed in the same folder: the normal run wrote sequences 2 to 401.
 """
 
 import argparse
@@ -65,10 +69,12 @@ def time_format(value):
     return re.sub(r"\d", "9", value)
 
 
-def read_rows(landing):
+def read_rows(landing, through_sequence):
     """Yield (file name, sequence, file time, header columns or None, row) for every row."""
     for path in sorted(landing.glob("events_*.csv")):
         sequence, written = FILE_NAME.fullmatch(path.name).groups()
+        if int(sequence) > through_sequence:
+            continue
         file_time = datetime.strptime(written, "%Y%m%dT%H%M%S")
         with path.open(newline="", encoding="utf-8") as handle:
             lines = list(csv.reader(handle))
@@ -77,10 +83,10 @@ def read_rows(landing):
             yield path.name, int(sequence), file_time, header, row
 
 
-def file_encoding_checks(landing):
+def file_encoding_checks(paths):
     """Count files that are empty, start with a byte-order mark, or use CRLF line ends."""
     checks = Counter()
-    for path in landing.glob("events_*.csv"):
+    for path in paths:
         content = path.read_bytes()
         checks["empty"] += not content
         checks["byte-order mark"] += content.startswith(b"\xef\xbb\xbf")
@@ -124,6 +130,8 @@ def outcome(record, catalog):
     """The first rule a row fails, in the job's order, or how it is accepted."""
     if record["_width"] != len(record["_columns"]):
         return "quarantine: wrong number of columns"
+    if not record["event_id"]:
+        return "quarantine: event_id blank"
     if parse_event_time(record["event_time"]) is None:
         return "quarantine: event_time unreadable"
     event = EVENT_TYPES.get(record["event_type"].lower())
@@ -195,9 +203,9 @@ def print_counter(title, counter):
         print(f"  {count:>7,}  {key}")
 
 
-def profile(landing):
+def profile(landing, through_sequence):
     records, file_headers, sequences = [], {}, set()
-    for name, sequence, file_time, header, row in read_rows(landing):
+    for name, sequence, file_time, header, row in read_rows(landing, through_sequence):
         columns = header or FEED_COLUMNS
         record = dict(zip(columns, row))
         record.update(_file=name, _seq=sequence, _file_time=file_time,
@@ -211,11 +219,12 @@ def profile(landing):
     full_width = [r for r in records if r["_width"] == len(r["_columns"])]
     catalog = infer_catalog(full_width)
 
-    print(f"Landing folder: {landing}")
+    print(f"Landing folder: {landing}, files up to sequence {through_sequence}")
     print(f"Files: {len(file_headers):,}  sequence {min(sequences)}-{max(sequences)}, "
           f"missing {sorted(set(range(min(sequences), max(sequences) + 1)) - sequences)}")
     print_counter("Files by header", Counter(header_kind(h) for h in file_headers.values()))
-    print_counter("Files by encoding check", file_encoding_checks(landing))
+    print_counter("Files by encoding check", file_encoding_checks(
+        landing / name for name in file_headers))
 
     print(f"\nRows in files (header lines excluded): {len(records):,}")
     print_counter("Row width (columns)", Counter(r["_width"] for r in records))
@@ -345,10 +354,12 @@ def profile(landing):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--landing", type=Path, required=True, help="folder of events_*.csv")
+    parser.add_argument("--through-sequence", type=int, required=True,
+                        help="profile only files whose sequence number is at most this")
     args = parser.parse_args()
     if not args.landing.is_dir():
         parser.error(f"{args.landing} is not a folder")
-    profile(args.landing)
+    profile(args.landing, args.through_sequence)
 
 
 if __name__ == "__main__":

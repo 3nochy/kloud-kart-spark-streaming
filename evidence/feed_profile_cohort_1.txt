@@ -1,4 +1,4 @@
-Landing folder: /opt/kloudkart/landing
+Landing folder: /opt/kloudkart/landing, files up to sequence 401
 Files: 400  sequence 2-401, missing []
 
 Files by header
