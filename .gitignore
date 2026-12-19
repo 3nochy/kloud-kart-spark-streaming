@@ -1,0 +1,23 @@
+# Secrets: only the blank template is committed
+.env
+.env.*
+!.env.example
+
+# Runtime data: the feed and Spark's checkpoints are rebuilt from the cohort name
+landing/
+checkpoints/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Course material, kept locally
+lab_brief.md

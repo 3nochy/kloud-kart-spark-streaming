@@ -1,0 +1,130 @@
+# Kloud Kart's analytics stack for Module 5B. PostgreSQL is the analytics
+# database, on ordinary hardware, and it is not changing: no cloud budget, and
+# Nana wants to keep it that way.
+#
+#   cp .env.example .env              # then put a real password in .env
+#   docker compose up -d --build      # PostgreSQL + the Spark runtime
+#
+#   # run your streaming job inside the Spark container (local mode):
+#   docker compose exec spark spark-submit /opt/kloudkart/jobs/<your_job>.py
+#
+#   # stretch: add a single-node Redpanda broker (Kafka API)
+#   docker compose --profile kafka up -d
+#   docker compose exec redpanda rpk topic create shopper-events -p 3
+#
+#   # optional: a local mail catcher for the freshness alert
+#   docker compose --profile alerts up -d      # web UI on MAILPIT_UI_PORT
+#
+# The event generator runs on your machine, not in a container, and writes
+# into ./landing; the Spark container sees the same folder. Passwords live in
+# .env only; nothing in this file holds one.
+
+services:
+  db:
+    image: postgres:16
+    container_name: kloudkart_analytics
+    environment:
+      POSTGRES_DB:       ${POSTGRES_DB:-kloudkart}
+      POSTGRES_USER:     ${POSTGRES_USER:-kloudkart}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kloudkart} -d ${POSTGRES_DB:-kloudkart}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - max_connections=120
+
+  # Spark 4.1.3 (official apache/spark image) with the PostgreSQL JDBC driver
+  # and the spark-sql-kafka connector baked in; see spark/Dockerfile. It runs
+  # Spark in local mode on the cores it is given, which is the point: measure
+  # what one ordinary machine does before deciding you need more.
+  spark:
+    build: ./spark
+    image: kloudkart-spark:4.1.3
+    depends_on:
+      db:
+        condition: service_healthy
+    cpus: ${SPARK_CPUS:-2}
+    mem_limit: ${SPARK_MEM_LIMIT:-4g}
+    environment:
+      # connection details for your job, read from .env; inside the compose
+      # network the database is reached as "db" on its container port
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: ${PGDATABASE:-kloudkart}
+      PGUSER: ${PGUSER:-kloudkart}
+      PGPASSWORD: ${PGPASSWORD:?set PGPASSWORD in .env}
+      # container-side paths of the two bind mounts below
+      LANDING_DIR: /opt/kloudkart/landing
+      CHECKPOINT_DIR: /opt/kloudkart/checkpoints
+      KAFKA_BOOTSTRAP: redpanda:9092
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-2g}
+      PYSPARK_PYTHON: python3
+    # LANDING_DIR and CHECKPOINT_DIR are folders on your machine by default.
+    # On Windows and macOS, Docker Desktop's shared folders are much slower
+    # than a Linux filesystem, and listing a folder that keeps growing gets
+    # slower as it grows: measure what that costs your 30 seconds. To keep
+    # either one inside Docker instead, set it in .env to the volume name
+    # (LANDING_DIR=spark_landing, CHECKPOINT_DIR=spark_checkpoints) and, for
+    # the landing volume, run the generator in the container:
+    #   docker compose exec spark python3 event_generator.py     #       --cohort <your-cohort> --out /opt/kloudkart/landing
+    volumes:
+      - ${LANDING_DIR:-./landing}:/opt/kloudkart/landing
+      - ${CHECKPOINT_DIR:-./checkpoints}:/opt/kloudkart/checkpoints
+      - ./jobs:/opt/kloudkart/jobs
+      - ./event_generator.py:/opt/kloudkart/event_generator.py:ro
+    ports:
+      - "${SPARK_UI_PORT:-4040}:4040"    # Spark UI while a job is running
+    command: ["sleep", "infinity"]
+
+  # Stretch only: a single-node Redpanda broker speaking the Kafka API.
+  # Inside the compose network: redpanda:9092. From your machine (the event
+  # generator): localhost:${REDPANDA_KAFKA_PORT}.
+  redpanda:
+    image: redpandadata/redpanda:v26.2.3
+    profiles: ["kafka"]
+    cpus: 1
+    mem_limit: 1536m
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=1G
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:${REDPANDA_KAFKA_PORT:-19092}
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:${REDPANDA_KAFKA_PORT:-19092}
+    ports:
+      - "${REDPANDA_KAFKA_PORT:-19092}:${REDPANDA_KAFKA_PORT:-19092}"
+    volumes:
+      - redpanda:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Optional: a local mail catcher, one way to deliver the freshness alert
+  # without a real mail server. SMTP on mailpit:1025 inside the network.
+  mailpit:
+    image: axllent/mailpit:v1.31.3
+    profiles: ["alerts"]
+    cpus: 0.5
+    mem_limit: 256m
+    ports:
+      - "${MAILPIT_UI_PORT:-8025}:8025"    # web UI: the inbox
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"  # SMTP, for an alert sent from your machine
+
+volumes:
+  pgdata:
+  redpanda:
+  spark_landing:
+  spark_checkpoints:
