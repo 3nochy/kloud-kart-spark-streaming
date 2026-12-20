@@ -1,0 +1,82 @@
+Queue swap proof, 2026-12-20 (UTC): the same job reading the shopper-events topic (Redpanda,
+Kafka API) instead of the folder, writing the same tables in the database's "topic" schema.
+Spark container 2 CPUs, 4096 MiB; Redpanda container 1 CPU, 1536 MiB.
+
+Steps (generator run inside the spark container, bootstrap redpanda:9092):
+  01:30  topic created: rpk topic create shopper-events -p 3 -r 1; job started with
+         FEED_SOURCE=kafka PGOPTIONS="-c search_path=topic" (own checkpoints: checkpoints/topic)
+  01:31:26-01:34:40  replay 1: event_generator.py --replay /opt/kloudkart/landing --sink kafka
+                     (second half of the folder, 450 batches, 55,626 messages, original names)
+  01:36:25-01:39:37  replay 2: the same command again (byte-identical, same batch names)
+  01:40:56-01:43:58  fresh feed: event_generator.py --cohort cohort_1 --sink kafka --minutes 3
+                     (60 batches, 4,718 messages)
+
+== Topic scoreboard and tables before replay 2
+ cells | views | cart_adds | purchases |           fingerprint            
+-------+-------+-----------+-----------+----------------------------------
+   208 | 45766 |      7035 |      1585 | fd50828c6e182cda0c80518c65df70ba
+(1 row)
+
+ events 
+--------
+  54583
+(1 row)
+
+ quarantined 
+-------------
+         797
+(1 row)
+
+== After replay 2 (55,626 more messages)
+ cells | views | cart_adds | purchases |           fingerprint            
+-------+-------+-----------+-----------+----------------------------------
+   208 | 45766 |      7035 |      1585 | fd50828c6e182cda0c80518c65df70ba
+(1 row)
+
+ events 
+--------
+  54583
+(1 row)
+
+ quarantined 
+-------------
+         797
+(1 row)
+
+== Job log for the last two batches of replay 2
+  2026-12-20 01:39:36,462 INFO kloudkart.postgres_sink events batch 77: 12 files, 2242 rows read, 2213 distinct events (0 new), 26 quarantined (0 new), 1.2 s
+  2026-12-20 01:39:41,785 INFO kloudkart.postgres_sink events batch 78: 6 files, 1074 rows read, 1054 distinct events (0 new), 15 quarantined (0 new), 1.4 s
+
+== Partitions at the end
+PARTITION  LEADER  EPOCH  REPLICAS  LOG-START-OFFSET  HIGH-WATERMARK
+0          0       1      [0]       0                 39375
+1          0       1      [0]       0                 38440
+2          0       1      [0]       0                 38155
+
+== dump_topic.py, then reconcile.py --source topic
+115,970 messages from 3 partitions (end offsets 39375, 38440, 38155) into 510 batch files in /tmp/topic_dump
+Reconciled at 2026-12-20 01:46:47 UTC
+Landing folder: 510 files, 115,970 rows; expected 59,208 distinct events and 863 distinct quarantined lines
+Expected events: 49,870 view, 7,621 cart_add, 1,717 purchase
+
+Raw events and quarantine
+  PASS  shopper_events: 59,208 rows; 0 expected keys missing, 0 keys not in the feed
+        stored: 49,870 view, 7,621 cart_add, 1,717 purchase
+  PASS  quarantined_rows: 863 rows; 0 missing, 0 unexpected
+  PASS  ingested_files: 510 files; 0 not loaded [], 0 with a different row count
+
+Scoreboard: query scoreboard, table category_scoreboard
+  PASS  never above the raw events: 0 of 592 minute-category counts exceed the distinct events
+  PASS  equal to the expected counts: 0 minute-category counts differ; totals 49,679 views, 7,601 cart_adds, 1,709 purchases
+        left out as later than the watermark: 191 view, 20 cart_add, 8 purchase
+
+Result: everything matches
+
+== Batches whose messages one send split across events micro-batches: 0 of 510
+
+== Consumer groups on the broker while the topic job ran (rpk group list): none
+BROKER  GROUP
+== Topic retention (rpk topic describe shopper-events -c)
+cleanup.policy                        delete         DEFAULT_CONFIG
+retention.bytes                       -1             DEFAULT_CONFIG
+retention.ms                          604800000      DEFAULT_CONFIG

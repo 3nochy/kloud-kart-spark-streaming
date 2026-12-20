@@ -20,6 +20,7 @@ A Spark Structured Streaming job that loads Kloud Kart's shopper-event feed into
 | 6. Runbook | [runbook.md](runbook.md) |
 | 7. Memo to Nana | [client_memo.md](client_memo.md) |
 | 8. Improvement beyond the brief | [improvement.md](improvement.md) |
+| Stretch: swapping the folder for a queue | [ADR-006](decisions/ADR-006-queue-swap.md), [evidence/kafka_swap_proof.txt](evidence/kafka_swap_proof.txt) |
 
 Raw output for every figure in those documents is in [evidence/](evidence/).
 
@@ -44,6 +45,7 @@ Design decisions and their reasons are in [decisions/](decisions/).
 - **Raw writes:** each events batch is written in one transaction, upserted on a key built from the event's ID and cleaned content ([ADR-002](decisions/ADR-002-writing-to-postgres.md), [ADR-003](decisions/ADR-003-duplicate-safety.md)).
 - **The scoreboard:** it de-duplicates on the same key, waits 30 minutes for late events, and writes running totals ([ADR-004](decisions/ADR-004-late-data.md)).
 - **Restarts:** each query has its own checkpoint, so a restart resumes exactly where it stopped. A scoreboard change that its saved state cannot absorb ships under a new query name and table (runbook, Drill 2).
+- **A queue instead of the folder:** with `FEED_SOURCE=kafka` the same job reads the `shopper-events` topic, with its own checkpoints. The swap was run and proven in a separate database schema, `topic`, but is not recommended yet ([ADR-006](decisions/ADR-006-queue-swap.md)).
 
 ### Where rows are checked, and where errors go
 
@@ -131,7 +133,8 @@ Each tool's header gives its exact command; the results are in [evidence/](evide
 | Tool | What it does | Runs in |
 |---|---|---|
 | [profile_feed.py](jobs/tools/profile_feed.py) | Profiles the feed with the standard library, sharing no code with the job; source of [data_findings.md](data_findings.md) | spark container |
-| [reconcile.py](jobs/tools/reconcile.py) | Recomputes every event key and scoreboard count from the landed files and compares them with the tables | spark container |
+| [reconcile.py](jobs/tools/reconcile.py) | Recomputes every event key and scoreboard count from the landed files (or, with `--source topic`, a copy of the topic) and compares them with the tables | spark container |
+| [dump_topic.py](jobs/tools/dump_topic.py) | Copies every message on the topic into files, with each row's partition and offset, for `reconcile.py --source topic` | spark container |
 | [inflight.py](jobs/tools/inflight.py) | After a crash, names the batch that was in flight and whether its transaction committed | spark container |
 | [measure_latency.py](jobs/tools/measure_latency.py) | Landed-to-queryable time for every file in a time window | spark container |
 | [folder_speed.py](jobs/tools/folder_speed.py) | Times writing and listing small files in a folder | spark container |
@@ -144,7 +147,7 @@ Each tool's header gives its exact command; the results are in [evidence/](evide
 .
 ├── client_memo.md, data_findings.md, improvement.md,
 │   latency_report.md, load_test_report.md, runbook.md   deliverables
-├── decisions/            ADR-001 to ADR-005
+├── decisions/            ADR-001 to ADR-006
 ├── docker-compose.yml    database, Spark, Mailpit, freshness alert (Redpanda for the stretch)
 ├── .env.example          every setting; copy to .env, which Git ignores
 ├── event_generator.py    the web team's feed simulator, unchanged
@@ -156,7 +159,7 @@ Each tool's header gives its exact command; the results are in [evidence/](evide
 │   ├── freshness_alert.py  the alert service
 │   ├── tests/              unit and view tests
 │   └── tools/              profiling, reconciliation, latency and load-test tools
-├── spark/Dockerfile      Spark 4.1.3 with the PostgreSQL driver and psycopg
+├── spark/Dockerfile      Spark 4.1.3 with the PostgreSQL driver, psycopg and kafka-python
 └── sql/                  01 tables, 02 product catalog, 03 cart-to-purchase view
 ```
 
