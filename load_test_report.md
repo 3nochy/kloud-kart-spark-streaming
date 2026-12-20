@@ -4,7 +4,7 @@
 
 Each step must keep every file queryable within **30 seconds** of landing. The test measures what the normal feed delivers, then raises the rate in steps: well past today's volume, past tripling, and past tripling with a flash sale on top. It stops when freshness breaks or the generator cannot keep up.
 
-**Result:** the job holds 30 s up to **2,560 events/s**, about 100× today's 26 events/s and 13× a tripled flash sale. It breaks at **3,840 events/s**. The generator was not the limit: it achieved the rate asked at every step.
+**Result:** the job holds 30 s up to **2,560 events/s**, about 100× today's 26 events/s and 13× a tripled flash sale. It breaks at **3,840 events/s**. The generator was not the limit: it achieved the rate asked at every step. At load, correctness was checked by row count only (rows generated = rows loaded at every step); the key-by-key reconciliation was skipped for memory, as explained under Caveats.
 
 ## Method
 
@@ -28,6 +28,7 @@ Each step must keep every file queryable within **30 seconds** of landing. The t
 - **How to reproduce:** with the job running (see [runbook.md](runbook.md)):
 
   ```bash
+  LANDING_DIR=$(sed -n 's/^LANDING_DIR=//p' .env)   # reads only this setting from .env
   python3 jobs/tools/load_test.py --landing "$LANDING_DIR" \
       --steps normal flash 80 160 320 640 1280 2560 5120 10240 --minutes 3 \
       --out evidence/load_test.csv
@@ -35,7 +36,7 @@ Each step must keep every file queryable within **30 seconds** of landing. The t
       --out evidence/load_test_3840.csv
   ```
 
-  `LANDING_DIR` is the host folder set in `.env`: export it, or type the path. `normal` and `flash` run the generator at its own pacing; a number is passed to `--rate`.
+  The first line reads the host landing folder from `.env`. `normal` and `flash` run the generator at its own pacing; a number is passed to `--rate`.
 
 ## Results
 

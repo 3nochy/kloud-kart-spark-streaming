@@ -12,6 +12,9 @@ ingested_files. It stops after the first step where a file takes longer than 30 
 
 A step is "normal" (the generator's own pacing), "flash" (its --flash-sale pacing) or a
 number of events per second passed to --rate.
+
+In the CSV an empty cell means "no value": asked_rate is empty for normal and flash, which
+have no fixed rate, and drain_s is empty when the job did not catch up within the timeout.
 """
 
 import argparse
@@ -26,27 +29,35 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 FRESHNESS_TARGET_SECONDS = 30
-COHORT = "cohort_1"
 STATS_SAMPLE_SECONDS = 2
 DRAIN_POLL_SECONDS = 5
 GENERATOR_SUMMARY = re.compile(r"(\d+) file\(s\), (\d+) row\(s\) written")
-# psql reads the credentials from the db container's own environment, so none pass here
-PSQL = ["docker", "compose", "exec", "-T", "db", "sh", "-c",
-        'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F "|" -v ON_ERROR_STOP=1']
+# Paths come from this file's place in the repository, so the tool runs from any folder.
+REPOSITORY = Path(__file__).resolve().parents[2]
+GENERATOR = REPOSITORY / "event_generator.py"
+# Service names as in docker-compose.yml; --project-directory finds that file from anywhere.
+COMPOSE = ["docker", "compose", "--project-directory", str(REPOSITORY)]
+SPARK_SERVICE = "spark"
+DB_SERVICE = "db"
+JOB_PROCESS = "shopper_stream.py"
+# psql reads the credentials from the db container's own environment, so none pass here.
+# Values reach the SQL as psql variables (:'start'), which psql quotes, never by formatting.
+PSQL_COMMAND = ('psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F "|" '
+                '-v ON_ERROR_STOP=1 "$@"')
 
 STEP_SQL = """
 SELECT count(*), coalesce(sum(rows_read), 0),
        percentile_disc(0.5) WITHIN GROUP (ORDER BY seconds),
        percentile_disc(0.95) WITHIN GROUP (ORDER BY seconds),
-       max(seconds), count(*) FILTER (WHERE seconds > {target})
+       max(seconds), count(*) FILTER (WHERE seconds > :target)
 FROM (SELECT rows_read, extract(epoch FROM loaded_at - file_landed_at)::numeric(9,1) AS seconds
       FROM ingested_files
-      WHERE file_landed_at >= '{start}' AND file_landed_at < '{end}') AS step_files;
+      WHERE file_landed_at >= :'start' AND file_landed_at < :'files_end') AS step_files;
 SELECT count(*), coalesce(percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms), 0),
        coalesce(max(duration_ms), 0), coalesce(max(input_rows), 0)
 FROM stream_progress
 WHERE query_name = 'events' AND input_rows > 0
-  AND batch_started_at >= '{start}' AND batch_started_at < '{drained}';
+  AND batch_started_at >= :'start' AND batch_started_at < :'batches_end';
 """
 
 COLUMNS = ["step", "asked_rate", "minutes", "started_utc", "files", "rows_generated",
@@ -56,42 +67,55 @@ COLUMNS = ["step", "asked_rate", "minutes", "started_utc", "files", "rows_genera
            "spark_mem_peak_mib", "db_cpu_avg_pct", "db_cpu_peak_pct"]
 
 
-def run_sql(sql):
-    result = subprocess.run(PSQL, input=sql, capture_output=True, text=True, check=True)
+class StepFailed(Exception):
+    """A step could not be run or measured; the test stops with this message."""
+
+
+def run_sql(sql, **variables):
+    settings = [f"--set={name}={value}" for name, value in variables.items()]
+    command = [*COMPOSE, "exec", "-T", DB_SERVICE, "sh", "-c", PSQL_COMMAND, "psql", *settings]
+    result = subprocess.run(command, input=sql, capture_output=True, text=True, check=True)
     return [line.split("|") for line in result.stdout.splitlines() if line]
 
 
-def landed_files(landing):
+def unloaded_files(landing):
+    """Names of landed files with no row in ingested_files."""
     # hidden .events_*.csv.partial files are still being written; they are not landed yet
-    return sum(1 for _ in landing.glob("events_*.csv"))
-
-
-def loaded_files():
-    return int(run_sql("SELECT count(*) FROM ingested_files;")[0][0])
+    landed = {path.name for path in landing.glob("events_*.csv")}
+    loaded = {row[0] for row in run_sql("SELECT source_file FROM ingested_files;")}
+    return landed - loaded
 
 
 def wait_until_drained(landing, timeout_seconds):
     """Seconds until every landed file is loaded, or None if the job never caught up."""
     started = time.monotonic()
     while time.monotonic() - started < timeout_seconds:
-        if loaded_files() >= landed_files(landing):
+        if not unloaded_files(landing):
             return time.monotonic() - started
         time.sleep(DRAIN_POLL_SECONDS)
     return None
 
 
+def job_is_running():
+    result = subprocess.run([*COMPOSE, "exec", "-T", SPARK_SERVICE, "pgrep", "-f", JOB_PROCESS],
+                            capture_output=True, text=True)
+    return result.returncode == 0
+
+
 def container_id(service):
-    result = subprocess.run(["docker", "compose", "ps", "-q", service],
+    result = subprocess.run([*COMPOSE, "ps", "-q", service],
                             capture_output=True, text=True, check=True)
     return result.stdout.strip()
 
 
 def mebibytes(text):
     """docker stats memory such as '2.007GiB' or '512MiB', in MiB."""
-    number, unit = re.fullmatch(r"([\d.]+)\s*([KMG]i?B|B)", text.strip()).groups()
-    scale = {"B": 1 / 2**20, "KiB": 1 / 1024, "KB": 1 / 1024, "MiB": 1, "MB": 1,
-             "GiB": 1024, "GB": 1024}
-    return float(number) * scale[unit]
+    # docker stats gives memory in binary units only (KiB, MiB, GiB), so only those are read
+    match = re.fullmatch(r"([\d.]+)\s*(B|KiB|MiB|GiB)", text.strip())
+    if match is None:
+        raise ValueError(f"unexpected docker stats memory value {text!r}")
+    scale = {"B": 1 / 2**20, "KiB": 1 / 1024, "MiB": 1, "GiB": 1024}
+    return float(match.group(1)) * scale[match.group(2)]
 
 
 class ResourceSampler(threading.Thread):
@@ -102,14 +126,19 @@ class ResourceSampler(threading.Thread):
         self.ids = {"spark": container_id("spark"), "db": container_id("db")}
         self.cpu = {"spark": [], "db": []}
         self.spark_mem = []
+        self.failed_samples = 0
         self.stopping = threading.Event()
 
     def run(self):
         command = ["docker", "stats", "--no-stream", "--format",
                    "{{.ID}}|{{.CPUPerc}}|{{.MemUsage}}", *self.ids.values()]
         while not self.stopping.is_set():
-            output = subprocess.run(command, capture_output=True, text=True).stdout
-            for line in output.splitlines():
+            result = subprocess.run(command, capture_output=True, text=True)
+            if result.returncode != 0:
+                # a missed sample leaves a gap; it must not read as an idle container
+                self.failed_samples += 1
+                print(f"  docker stats failed: {result.stderr.strip()}", file=sys.stderr)
+            for line in result.stdout.splitlines():
                 short_id, cpu, memory = line.split("|")
                 for service, full_id in self.ids.items():
                     if full_id.startswith(short_id):
@@ -119,17 +148,22 @@ class ResourceSampler(threading.Thread):
             self.stopping.wait(STATS_SAMPLE_SECONDS)
 
     def summary(self):
+        """Averages and peaks; an empty cell where no sample was taken, never a false 0."""
         def average(values):
-            return round(statistics.fmean(values), 1) if values else 0.0
+            return round(statistics.fmean(values), 1) if values else ""
+
+        def peak(values):
+            return max(values) if values else ""
+
         return {"spark_cpu_avg_pct": average(self.cpu["spark"]),
-                "spark_cpu_peak_pct": max(self.cpu["spark"], default=0.0),
-                "spark_mem_peak_mib": round(max(self.spark_mem, default=0.0)),
+                "spark_cpu_peak_pct": peak(self.cpu["spark"]),
+                "spark_mem_peak_mib": round(max(self.spark_mem)) if self.spark_mem else "",
                 "db_cpu_avg_pct": average(self.cpu["db"]),
-                "db_cpu_peak_pct": max(self.cpu["db"], default=0.0)}
+                "db_cpu_peak_pct": peak(self.cpu["db"])}
 
 
-def generator_command(step, landing, minutes):
-    command = [sys.executable, "event_generator.py", "--cohort", COHORT,
+def generator_command(step, landing, minutes, cohort):
+    command = [sys.executable, str(GENERATOR), "--cohort", cohort,
                "--out", str(landing), "--minutes", str(minutes)]
     if step == "flash":
         command.append("--flash-sale")
@@ -138,27 +172,48 @@ def generator_command(step, landing, minutes):
     return command
 
 
-def run_step(step, landing, minutes, drain_timeout):
+def run_generator(step, landing, minutes, cohort):
+    """Files and rows the generator wrote, and how long it ran."""
+    clock = time.monotonic()
+    generator = subprocess.run(generator_command(step, landing, minutes, cohort),
+                               capture_output=True, text=True)
+    generated_seconds = time.monotonic() - clock
+    if generator.returncode != 0:
+        raise StepFailed(f"the generator exited with {generator.returncode}: "
+                         f"{generator.stderr.strip()[-500:]}")
+    summary = GENERATOR_SUMMARY.search(generator.stdout)
+    if summary is None:
+        raise StepFailed("the generator's output has no 'N file(s), N row(s) written' line, "
+                         "so the rows it wrote are unknown")
+    files_written, rows_written = map(int, summary.groups())
+    return files_written, rows_written, generated_seconds
+
+
+def run_step(step, landing, minutes, drain_timeout, cohort):
     sampler = ResourceSampler()
     sampler.start()
     started = datetime.now(timezone.utc)
-    clock = time.monotonic()
-    generator = subprocess.run(generator_command(step, landing, minutes),
-                               capture_output=True, text=True, check=True)
-    generated_seconds = time.monotonic() - clock
-    ended = datetime.now(timezone.utc)
-    drain_seconds = wait_until_drained(landing, drain_timeout)
-    sampler.stopping.set()
-    sampler.join()
+    try:
+        files_written, rows_written, generated_seconds = run_generator(
+            step, landing, minutes, cohort)
+        ended = datetime.now(timezone.utc)
+        drain_seconds = wait_until_drained(landing, drain_timeout)
+    finally:
+        sampler.stopping.set()
+        sampler.join()
 
-    files_written, rows_written = map(int, GENERATOR_SUMMARY.search(generator.stdout).groups())
     drained = datetime.now(timezone.utc)
-    # a file renamed in the generator's last instant can carry an mtime just after `ended`
-    window_end = ended + timedelta(seconds=1)
-    file_stats, batch_stats = run_sql(STEP_SQL.format(
-        target=FRESHNESS_TARGET_SECONDS, start=started.isoformat(),
-        end=window_end.isoformat(), drained=drained.isoformat()))
+    # Two windows on purpose: files are those that landed while the generator ran, and
+    # batches are every one that ran until those files were loaded, which ends later.
+    # A file renamed in the generator's last instant can carry an mtime just after `ended`.
+    files_end = ended + timedelta(seconds=1)
+    file_stats, batch_stats = run_sql(
+        STEP_SQL, target=FRESHNESS_TARGET_SECONDS, start=started.isoformat(),
+        files_end=files_end.isoformat(), batches_end=drained.isoformat())
     files, rows_loaded, median, p95, worst, over = file_stats
+    if int(files) == 0:
+        raise StepFailed(f"no loaded file landed between {started:%H:%M:%S} and "
+                         f"{files_end:%H:%M:%S} UTC, so there is nothing to measure")
     batches, batch_median_ms, batch_max_ms, batch_max_rows = batch_stats
     return {"step": step, "asked_rate": step if step.isdigit() else "",
             "minutes": minutes, "started_utc": f"{started:%Y-%m-%d %H:%M:%S}",
@@ -167,7 +222,8 @@ def run_step(step, landing, minutes, drain_timeout):
             "achieved_rate": round(rows_written / generated_seconds, 1),
             "latency_median_s": median, "latency_p95_s": p95, "latency_max_s": worst,
             "files_over_30s": int(over),
-            "drain_s": "not drained" if drain_seconds is None else round(drain_seconds),
+            "drain_s": "" if drain_seconds is None else round(drain_seconds),
+            "drained": drain_seconds is not None,
             "batches": int(batches), "batch_median_s": round(int(batch_median_ms) / 1000, 1),
             "batch_max_s": round(int(batch_max_ms) / 1000, 1),
             "batch_max_rows": int(batch_max_rows), **sampler.summary(),
@@ -184,6 +240,7 @@ def main():
     parser.add_argument("--drain-timeout", type=float, default=600,
                         help="seconds to wait for the job to catch up after a step")
     parser.add_argument("--out", type=Path, required=True, help="CSV file for the results")
+    parser.add_argument("--cohort", default="cohort_1", help="the generator's --cohort")
     args = parser.parse_args()
     for step in args.steps:
         if step not in ("normal", "flash") and not (step.isdigit() and int(step) > 0):
@@ -191,20 +248,30 @@ def main():
     if not args.landing.is_dir():
         parser.error(f"{args.landing} is not a folder")
 
+    if not job_is_running():
+        sys.exit(f"The streaming job is not running in the {SPARK_SERVICE} container; "
+                 "start it as in runbook.md, Start the job.")
     if wait_until_drained(args.landing, args.drain_timeout) is None:
-        sys.exit("The job has not loaded every landed file; is it running?")
+        waiting = len(unloaded_files(args.landing))
+        sys.exit(f"The job is running but {waiting} landed files are still not loaded after "
+                 f"{args.drain_timeout:.0f} s; see runbook.md, Running but slow.")
     with args.out.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=COLUMNS, extrasaction="ignore")
         writer.writeheader()
         for step in args.steps:
-            result = run_step(step, args.landing, args.minutes, args.drain_timeout)
+            try:
+                result = run_step(step, args.landing, args.minutes, args.drain_timeout,
+                                  args.cohort)
+            except StepFailed as failure:
+                print(f"Step {step} failed: {failure}; stopping.", flush=True)
+                break
             writer.writerow(result)
             handle.flush()
             print(", ".join(f"{key} {value}" for key, value in result.items()), flush=True)
             if result["rows_loaded"] != result["rows_generated"]:
                 print(f"  note: {result['generator_files']} files written, "
                       f"{result['files']} loaded in the window", flush=True)
-            if result["files_over_30s"] or result["drain_s"] == "not drained":
+            if result["files_over_30s"] or not result["drained"]:
                 print(f"Freshness broke at step {step}; stopping.", flush=True)
                 break
 

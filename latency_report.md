@@ -29,6 +29,7 @@ A file of shopper events must be queryable in PostgreSQL within **30 seconds** o
 - **How to reproduce:** with the job running (see [runbook.md](runbook.md)), land a feed and report its window:
 
   ```bash
+  LANDING_DIR=$(sed -n 's/^LANDING_DIR=//p' .env)   # reads only this setting from .env
   python3 event_generator.py --cohort cohort_1 --out "$LANDING_DIR"
   docker compose exec spark sh -c 'cd /opt/kloudkart/jobs/tools && \
       python3 measure_latency.py --since "2026-12-19 21:16:07" --until "2026-12-19 21:36:09"'

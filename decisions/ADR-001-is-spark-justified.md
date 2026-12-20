@@ -78,6 +78,7 @@ Spark is not justified at today's volume or at tripling. I keep the Spark job fo
 To reproduce, with the job running:
 
 ```bash
+LANDING_DIR=$(sed -n 's/^LANDING_DIR=//p' .env)   # reads only this setting from .env
 python3 jobs/tools/load_test.py --landing "$LANDING_DIR" \
     --steps normal flash 80 160 320 640 1280 2560 5120 10240 --minutes 3 \
     --out evidence/load_test.csv
