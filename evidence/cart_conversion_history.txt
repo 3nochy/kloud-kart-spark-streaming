@@ -1,0 +1,57 @@
+Cart-to-purchase rule (sql/03_cart_conversion.sql) replayed as of every minute, run 2026-12-20 01:19 UTC
+Feed: event_generator.py --cohort cohort_1, normal 00:38:52-01:08:55 (600 files, 47,910 rows), then --flash-sale 01:08:55-01:18:56 (200 files, 35,428 rows), after a 5-minute normal run at 00:12
+A minute is judged only with at least 30 cart adds in both spans, as in the view. Ratio = recent rate / usual rate; the view flags below 0.5.
+
+== Query
+-- The view's rule replayed as of every minute: the 15 minutes before as_of
+-- against the 2 hours before those, per category.
+WITH as_of AS (
+    SELECT generate_series(timestamptz '2026-12-20 00:54', timestamptz '2026-12-20 01:19',
+                           interval '1 minute') AS as_of
+),
+totals AS (
+    SELECT a.as_of, b.category,
+           sum(b.cart_adds) FILTER (WHERE b.window_start >= a.as_of - interval '15 minutes') AS rc,
+           sum(b.purchases) FILTER (WHERE b.window_start >= a.as_of - interval '15 minutes') AS rp,
+           sum(b.cart_adds) FILTER (WHERE b.window_start < a.as_of - interval '15 minutes') AS uc,
+           sum(b.purchases) FILTER (WHERE b.window_start < a.as_of - interval '15 minutes') AS up
+    FROM as_of AS a
+    JOIN category_scoreboard AS b
+      ON b.window_start >= a.as_of - interval '135 minutes' AND b.window_start < a.as_of
+    GROUP BY 1, 2
+),
+ratios AS (
+    SELECT as_of, category, rc, round(100.0 * rp / rc, 1) AS recent_pct,
+           round(100.0 * up / uc, 1) AS usual_pct,
+           round((1.0 * rp / rc) / (1.0 * up / uc), 2) AS recent_over_usual,
+           CASE WHEN as_of <= timestamptz '2026-12-20 01:09' THEN 'normal feed'
+                ELSE 'flash sale' END AS period
+    FROM totals WHERE rc >= 30 AND uc >= 30
+)
+SELECT period, category, count(*) AS minutes_judged, min(rc) AS fewest_recent_cart_adds,
+       min(recent_pct) AS lowest_recent_pct, max(recent_pct) AS highest_recent_pct,
+       min(recent_over_usual) AS lowest_ratio, max(recent_over_usual) AS highest_ratio
+FROM ratios GROUP BY 1, 2 ORDER BY 1 DESC, 2;
+
+== Result
+   period    |        category        | minutes_judged | fewest_recent_cart_adds | lowest_recent_pct | highest_recent_pct | lowest_ratio | highest_ratio 
+-------------+------------------------+----------------+-------------------------+-------------------+--------------------+--------------+---------------
+ normal feed | Appliances             |             16 |                     679 |              20.1 |               24.0 |         0.66 |          0.85
+ normal feed | Fashion                |             16 |                     675 |              20.7 |               23.4 |         1.05 |          1.25
+ normal feed | Groceries              |             16 |                     696 |              19.8 |               22.3 |         1.09 |          1.16
+ normal feed | Phones and Accessories |             16 |                     890 |              21.2 |               23.2 |         0.85 |          0.95
+ flash sale  | Appliances             |             10 |                     817 |              19.7 |               21.5 |         0.76 |          0.88
+ flash sale  | Fashion                |             10 |                     782 |              22.8 |               24.8 |         1.11 |          1.19
+ flash sale  | Groceries              |             10 |                     789 |              19.6 |               22.1 |         0.95 |          1.16
+ flash sale  | Phones and Accessories |             10 |                    1046 |              22.8 |               24.4 |         0.98 |          1.07
+(8 rows)
+
+== The view at the end of the run
+         as_of          |        category        | recent_cart_adds | recent_purchases | recent_rate_pct | usual_rate_pct | status 
+------------------------+------------------------+------------------+------------------+-----------------+----------------+--------
+ 2026-12-20 01:19:00+00 | Appliances             |             1254 |              257 |            20.5 |           24.4 | normal
+ 2026-12-20 01:19:00+00 | Fashion                |             1217 |              295 |            24.2 |           21.2 | normal
+ 2026-12-20 01:19:00+00 | Groceries              |             1222 |              239 |            19.6 |           20.7 | normal
+ 2026-12-20 01:19:00+00 | Phones and Accessories |             1654 |              400 |            24.2 |           22.9 | normal
+(4 rows)
+
