@@ -55,7 +55,7 @@ def main():
                     done.add(tp)
     consumer.close()
 
-    with (args.out / "messages.csv").open("w", newline="") as handle:
+    with (args.out / "messages.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["batch_file", "line", "partition", "offset"])
         for name, messages in sorted(rows.items()):

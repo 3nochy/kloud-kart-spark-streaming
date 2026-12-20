@@ -193,7 +193,7 @@ def main():
 
     if wait_until_drained(args.landing, args.drain_timeout) is None:
         sys.exit("The job has not loaded every landed file; is it running?")
-    with args.out.open("w", newline="") as handle:
+    with args.out.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=COLUMNS, extrasaction="ignore")
         writer.writeheader()
         for step in args.steps:

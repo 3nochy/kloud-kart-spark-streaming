@@ -28,7 +28,9 @@ services:
       POSTGRES_USER:     ${POSTGRES_USER:-kloudkart}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Every port is published on 127.0.0.1: reachable from this machine, never
+      # from the network. The containers reach each other by service name.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -86,7 +88,7 @@ services:
       - ./jobs:/opt/kloudkart/jobs
       - ./event_generator.py:/opt/kloudkart/event_generator.py:ro
     ports:
-      - "${SPARK_UI_PORT:-4040}:4040"    # Spark UI while a job is running
+      - "127.0.0.1:${SPARK_UI_PORT:-4040}:4040"    # Spark UI while a job is running
     command: ["sleep", "infinity"]
 
   # Stretch only: a single-node Redpanda broker speaking the Kafka API.
@@ -106,7 +108,7 @@ services:
       - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:${REDPANDA_KAFKA_PORT:-19092}
       - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:${REDPANDA_KAFKA_PORT:-19092}
     ports:
-      - "${REDPANDA_KAFKA_PORT:-19092}:${REDPANDA_KAFKA_PORT:-19092}"
+      - "127.0.0.1:${REDPANDA_KAFKA_PORT:-19092}:${REDPANDA_KAFKA_PORT:-19092}"
     volumes:
       - redpanda:/var/lib/redpanda/data
     healthcheck:
@@ -123,8 +125,8 @@ services:
     cpus: 0.5
     mem_limit: 256m
     ports:
-      - "${MAILPIT_UI_PORT:-8025}:8025"    # web UI: the inbox
-      - "${MAILPIT_SMTP_PORT:-1025}:1025"  # SMTP, for an alert sent from your machine
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"    # web UI: the inbox
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"  # SMTP, for an alert sent from your machine
 
   # The freshness alert (jobs/freshness_alert.py): its own small container, so
   # it keeps watching when the streaming job dies, restarted by Docker if it

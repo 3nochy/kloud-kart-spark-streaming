@@ -34,6 +34,7 @@ import csv
 import hashlib
 import json
 import re
+import shlex
 import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -132,7 +133,7 @@ def message_batches(checkpoints, query, landing):
             ends.append((int(log.name), next(iter(positions.values()))))
     ends.sort()
     batch_of = {}
-    with (landing / "messages.csv").open(newline="") as handle:
+    with (landing / "messages.csv").open(newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
             offset, partition = int(row["offset"]), row["partition"]
             batch_of[(row["batch_file"], int(row["line"]))] = next(
@@ -312,6 +313,10 @@ def main():
             parser.error(f"{folder} is not a folder")
     if args.source == "topic" and not (args.landing / "messages.csv").is_file():
         parser.error(f"{args.landing} has no messages.csv; make it with dump_topic.py")
+    if args.window_minutes < 1:
+        parser.error("--window-minutes must be 1 or more")
+    # The output is kept as evidence, so it starts with the command that produced it.
+    print(f"Command: python3 reconcile.py {shlex.join(sys.argv[1:])}")
     sys.exit(0 if reconcile(args.landing, args.checkpoints, args.scoreboard_query,
                             args.scoreboard_table, args.source, args.window_minutes) else 1)
 
