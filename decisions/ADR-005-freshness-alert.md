@@ -65,7 +65,7 @@ The checks need the database. If it does not answer for more than 30 seconds, th
   - **One more container to run.**
   - **Reliance on email:** if the mail relay fails, the alert is only in the service's log. It logs every check while an incident is open, and a heartbeat every 10 minutes otherwise.
   - **A 24-hour lookback:** files waiting longer than that are not re-checked, because they will have fired long before.
-- **What it costs the client if I am wrong:** if the service itself stops and Docker cannot restart it, staleness goes unreported. Nothing watches the watcher; the heartbeat line is the only sign it is alive.
+- **What it costs the client if I am wrong:** if the service itself stops and Docker cannot restart it, staleness goes unreported. A Docker health check watches the watcher: the service rewrites a file at every check, and the container shows as unhealthy once that file is a minute old. Docker restarts the service if it exits, but not if it hangs; the runbook's "Check the job" says what to do then.
 - **What would make me revisit this:**
   - **On-call moves to a chat tool or pager:** only `send_email` changes.
   - **The target changes.**

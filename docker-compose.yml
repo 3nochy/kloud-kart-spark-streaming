@@ -51,7 +51,8 @@ services:
   # what one ordinary machine does before deciding you need more.
   spark:
     build: ./spark
-    image: kloudkart-spark:4.1.3
+    # Named once here and reused by freshness-alert, so the two never drift apart.
+    image: &spark-image kloudkart-spark:4.1.3
     depends_on:
       db:
         condition: service_healthy
@@ -132,7 +133,7 @@ services:
   # it keeps watching when the streaming job dies, restarted by Docker if it
   # stops. Started with the alerts profile, beside Mailpit, which receives it.
   freshness-alert:
-    image: kloudkart-spark:4.1.3
+    image: *spark-image
     profiles: ["alerts"]
     depends_on:
       db:
@@ -140,6 +141,14 @@ services:
       mailpit:
         condition: service_started
     restart: unless-stopped
+    # Healthy while its check loop runs: the loop rewrites this file every 10 s,
+    # so a hung watcher shows as unhealthy in "docker compose ps".
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/freshness_alert.alive') > 60)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     cpus: 0.25
     mem_limit: 256m
     environment:

@@ -42,6 +42,8 @@ PESEWAS_PER_CEDI = 100
 # File names carry the write time cut to the whole second, so an event up to
 # this many seconds after its file's name was still on time.
 FILE_TIME_ROUNDING_SECONDS = 2
+# An ISO event_time is the date and time, then its zone offset (F-04).
+ISO_DATE_TIME_LENGTH = len("2026-12-19T09:30:00")
 # Lateness bands, in seconds, for the file-time minus event-time histogram.
 LATENESS_BANDS = [(30, "0-30 s"), (120, "31 s-2 min"), (600, "2-10 min"),
                   (1800, "10-30 min"), (3600, "30-60 min"), (86400, "1-24 h")]
@@ -154,8 +156,18 @@ def header_kind(header):
     return "extra columns: " + ",".join(extra) if extra else "standard header"
 
 
+def event_of(record):
+    """The event a row's event_type spelling stands for, or None if it is unknown."""
+    return EVENT_TYPES.get(record["event_type"].lower())
+
+
 def is_purchase(record):
-    return EVENT_TYPES.get(record["event_type"].lower()) == "purchase"
+    return event_of(record) == "purchase"
+
+
+def row_content(record):
+    """The row's feed columns, which are equal for identical copies."""
+    return tuple(record[column] for column in FEED_COLUMNS)
 
 
 def row_problems(record, catalog):
@@ -216,23 +228,24 @@ def profile(landing, through_sequence):
         sequences.add(sequence)
         file_headers[name] = header
 
-    full_width = [r for r in records if r["_width"] == len(r["_columns"])]
+    full_width = [record for record in records if record["_width"] == len(record["_columns"])]
     catalog = infer_catalog(full_width)
 
     print(f"Landing folder: {landing}, files up to sequence {through_sequence}")
     print(f"Files: {len(file_headers):,}  sequence {min(sequences)}-{max(sequences)}, "
           f"missing {sorted(set(range(min(sequences), max(sequences) + 1)) - sequences)}")
-    print_counter("Files by header", Counter(header_kind(h) for h in file_headers.values()))
+    print_counter("Files by header",
+                  Counter(header_kind(header) for header in file_headers.values()))
     print_counter("Files by encoding check", file_encoding_checks(
         landing / name for name in file_headers))
 
     print(f"\nRows in files (header lines excluded): {len(records):,}")
-    print_counter("Row width (columns)", Counter(r["_width"] for r in records))
+    print_counter("Row width (columns)", Counter(record["_width"] for record in records))
 
     outcomes, purchase_outcomes = Counter(), Counter()
-    for r in records:
-        outcomes[outcome(r, catalog)] += 1
-        purchase_outcomes[outcome(r, catalog)] += is_purchase(r)
+    for record in records:
+        outcomes[outcome(record, catalog)] += 1
+        purchase_outcomes[outcome(record, catalog)] += is_purchase(record)
     print("\nOutcome per row (each row counted once, rules in job order)")
     print(f"  {'rows':>7}  {'purchase rows':>13}  outcome")
     for result, count in outcomes.most_common():
@@ -240,110 +253,120 @@ def profile(landing, through_sequence):
     print(f"  {sum(outcomes.values()):>7,}  {sum(purchase_outcomes.values()):>13,}  total; "
           f"equals rows in files: {sum(outcomes.values()) == len(records)}")
 
-    accepted = [r for r in records if outcome(r, catalog).startswith("accepted")]
-    distinct = {tuple(r[c] for c in FEED_COLUMNS) for r in accepted}
+    accepted = [record for record in records if outcome(record, catalog).startswith("accepted")]
+    distinct = {row_content(record) for record in accepted}
     print(f"\nAccepted rows: {len(accepted):,}; identical copies among them: "
           f"{len(accepted) - len(distinct):,}; distinct accepted events: {len(distinct):,}")
-    by_event = Counter(EVENT_TYPES[row[FEED_COLUMNS.index("event_type")].lower()]
-                       for row in distinct)
+    by_event = Counter(EVENT_TYPES[record[FEED_COLUMNS.index("event_type")].lower()]
+                       for record in distinct)
     print_counter("Distinct accepted events by event", by_event)
 
     problems, purchase_problems = Counter(), Counter()
-    for r in full_width:
-        found = row_problems(r, catalog)
+    for record in full_width:
+        found = row_problems(record, catalog)
         problems.update(found)
-        if is_purchase(r):
+        if is_purchase(record):
             purchase_problems.update(found)
     print("\nProblems per column (a row can have several; full-width rows only)")
     print(f"  {'rows':>7}  {'purchase rows':>13}  problem")
     for problem, count in problems.most_common():
         print(f"  {count:>7,}  {purchase_problems[problem]:>13,}  {problem}")
 
-    print_counter("event_time formats", Counter(time_format(r["event_time"]) for r in full_width))
+    print_counter("event_time formats",
+                  Counter(time_format(record["event_time"]) for record in full_width))
     print_counter("event_type spellings -> event", Counter(
-        f"{r['event_type']} -> {EVENT_TYPES.get(r['event_type'].lower(), 'unknown')}"
-        for r in full_width))
-    print_counter("category spellings", Counter(repr(r["category"]) for r in full_width))
+        f"{record['event_type']} -> {EVENT_TYPES.get(record['event_type'].lower(), 'unknown')}"
+        for record in full_width))
+    print_counter("category spellings", Counter(repr(record["category"]) for record in full_width))
     print_counter("unit_price that is not a plain price, with event", Counter(
-        f"{r['unit_price']!r} {r['currency']} on {EVENT_TYPES.get(r['event_type'].lower())}"
-        for r in full_width if unit_price_ghs(r) is None))
+        f"{record['unit_price']!r} {record['currency']} on {event_of(record)}"
+        for record in full_width if unit_price_ghs(record) is None))
     print_counter("quantity below 1, with event", Counter(
-        f"{r['quantity']} on {EVENT_TYPES.get(r['event_type'].lower())}"
-        for r in full_width if not r["quantity"].isdigit() or int(r["quantity"]) < 1))
+        f"{record['quantity']} on {event_of(record)}"
+        for record in full_width
+        if not record["quantity"].isdigit() or int(record["quantity"]) < 1))
 
-    pesewa_rows = [r for r in full_width if r["currency"] == "GHp" and r["product_id"] in catalog
-                   and PESEWA_PATTERN.fullmatch(r["unit_price"])]
-    matches = sum(unit_price_ghs(r) == catalog[r["product_id"]][1] for r in pesewa_rows)
+    pesewa_rows = [record for record in full_width
+                   if record["currency"] == "GHp" and record["product_id"] in catalog
+                   and PESEWA_PATTERN.fullmatch(record["unit_price"])]
+    matches = sum(unit_price_ghs(record) == catalog[record["product_id"]][1]
+                  for record in pesewa_rows)
     print(f"\nPesewa prices equal to the product's cedi price x 100: {matches:,} of "
           f"{len(pesewa_rows):,}")
-    distinct_rows = {tuple(r[c] for c in FEED_COLUMNS): r for r in accepted}.values()
-    priced = [r for r in distinct_rows if is_purchase(r)]
-    revenue = sum(int(r["quantity"]) * float(unit_price_ghs(r)) for r in priced)
-    misread = sum(int(r["quantity"]) * float(r["unit_price"]) for r in priced
-                  if r["currency"] == "GHp")
-    pesewa_cedis = sum(int(r["quantity"]) * float(unit_price_ghs(r)) for r in priced
-                       if r["currency"] == "GHp")
+    distinct_rows = {row_content(record): record for record in accepted}.values()
+    priced = [record for record in distinct_rows if is_purchase(record)]
+    revenue = sum(int(record["quantity"]) * float(unit_price_ghs(record)) for record in priced)
+    misread = sum(int(record["quantity"]) * float(record["unit_price"]) for record in priced
+                  if record["currency"] == "GHp")
+    pesewa_cedis = sum(int(record["quantity"]) * float(unit_price_ghs(record)) for record in priced
+                       if record["currency"] == "GHp")
     print(f"Distinct accepted purchases: revenue GHS {revenue:,.2f}; the pesewa rows among them, "
           f"GHS {pesewa_cedis:,.2f}, would read as GHS {misread:,.2f} taken as cedis")
 
     # checkout is kept apart from purchase here, to test whether it is one.
     pairs = defaultdict(set)
-    for r in full_width:
-        spelling = r["event_type"].lower()
+    for record in full_width:
+        spelling = record["event_type"].lower()
         step = "checkout" if spelling == "checkout" else EVENT_TYPES.get(spelling)
-        pairs[(r["session_id"], r["product_id"])].add(step)
+        pairs[(record["session_id"], record["product_id"])].add(step)
     checkout = [steps for steps in pairs.values() if "checkout" in steps]
     purchase = [steps for steps in pairs.values() if "purchase" in steps]
     print(f"\nSession and product pairs with a checkout: {len(checkout):,}; "
-          f"also a purchase: {sum('purchase' in s for s in checkout):,}; "
-          f"also a cart add: {sum('cart_add' in s for s in checkout):,}")
+          f"also a purchase: {sum('purchase' in steps for steps in checkout):,}; "
+          f"also a cart add: {sum('cart_add' in steps for steps in checkout):,}")
     print(f"Session and product pairs with a purchase: {len(purchase):,}; "
-          f"also a cart add: {sum('cart_add' in s for s in purchase):,}")
+          f"also a cart add: {sum('cart_add' in steps for steps in purchase):,}")
 
     by_id = defaultdict(list)
-    for r in records:
-        by_id[r["event_id"]].append(r)
+    for record in records:
+        by_id[record["event_id"]].append(record)
     repeated = [group for group in by_id.values() if len(group) > 1]
-    identical = [g for g in repeated if len({tuple(r[c] for c in FEED_COLUMNS) for r in g}) == 1]
-    collisions = [g for g in repeated if g not in identical]
-    one_file = all(len({r["_file"] for r in g}) == 1 for g in identical)
+    identical = [group for group in repeated
+                 if len({row_content(record) for record in group}) == 1]
+    collisions = [group for group in repeated if group not in identical]
+    one_file = all(len({record["_file"] for record in group}) == 1 for group in identical)
     print(f"\nDistinct event_id: {len(by_id):,}; repeated: {len(repeated):,}")
-    print(f"  identical copies: {len(identical):,} groups, {sum(len(g) - 1 for g in identical):,} "
+    extra_copies = sum(len(group) - 1 for group in identical)
+    print(f"  identical copies: {len(identical):,} groups, {extra_copies:,} "
           f"extra rows, all in one file: {one_file}")
     print(f"  same id, different event: {len(collisions):,} groups, "
-          f"{sum(len(g) for g in collisions):,} rows, "
-          f"{sum(is_purchase(r) for g in collisions for r in g):,} of them purchases")
+          f"{sum(len(group) for group in collisions):,} rows, "
+          f"{sum(is_purchase(record) for group in collisions for record in group):,} "
+          "of them purchases")
     print(f"  purchase rows among the identical extra copies: "
-          f"{sum(is_purchase(r) for g in identical for r in g[1:]):,}")
+          f"{sum(is_purchase(record) for group in identical for record in group[1:]):,}")
 
     lateness, late_purchases = Counter(), Counter()
-    for r in full_width:
-        event_time = parse_event_time(r["event_time"])
+    for record in full_width:
+        event_time = parse_event_time(record["event_time"])
         if event_time is not None:
-            band = lateness_band((r["_file_time"] - event_time).total_seconds())
+            band = lateness_band((record["_file_time"] - event_time).total_seconds())
             lateness[band] += 1
-            late_purchases[band] += is_purchase(r)
+            late_purchases[band] += is_purchase(record)
     print("\nLateness: file time minus event time (readable event_time rows; "
           f"up to {FILE_TIME_ROUNDING_SECONDS} s after the file counts as on time)")
     print(f"  {'rows':>7}  {'purchase rows':>13}  band")
     for _, label in LATENESS_BANDS + [(None, "over 24 h"), (None, "event after its file")]:
         print(f"  {lateness[label]:>7,}  {late_purchases[label]:>13,}  {label}")
 
-    products = Counter(r["product_id"] for r in full_width)
+    products = Counter(record["product_id"] for record in full_width)
     print_counter("product_id outside the catalog, by shape", Counter(
         "<blank>" if not product else f"{len(product)} digits, seen {count} time(s)"
         for product, count in products.items() if product not in catalog
         for _ in range(count)))
-    plain = [r for r in full_width if r["product_id"] in catalog and r["currency"] == "GHS"
-             and PRICE_PATTERN.fullmatch(r["unit_price"])]
-    matching = sum(r["unit_price"] == catalog[r["product_id"]][1] for r in plain)
+    plain = [record for record in full_width
+             if record["product_id"] in catalog and record["currency"] == "GHS"
+             and PRICE_PATTERN.fullmatch(record["unit_price"])]
+    matching = sum(record["unit_price"] == catalog[record["product_id"]][1] for record in plain)
     print(f"\nPlain cedi prices equal to their product's price: {matching:,} of {len(plain):,}")
     print_counter("ISO event_time offsets", Counter(
-        r["event_time"][19:] for r in full_width if "T" in r["event_time"]))
-    print_counter("device", Counter(r["device"] for r in full_width))
-    print_counter("city before any comma", Counter(r["city"].split(",")[0] for r in full_width))
+        record["event_time"][ISO_DATE_TIME_LENGTH:]
+        for record in full_width if "T" in record["event_time"]))
+    print_counter("device", Counter(record["device"] for record in full_width))
+    print_counter("city before any comma",
+                  Counter(record["city"].split(",")[0] for record in full_width))
     print_counter("ab_variant, in files that carry it", Counter(
-        repr(r["ab_variant"]) for r in full_width if "ab_variant" in r["_columns"]))
+        repr(record["ab_variant"]) for record in full_width if "ab_variant" in record["_columns"]))
 
     print("\nCatalog inferred from the feed (product: category, GHS price, rows)")
     for product in sorted(catalog):

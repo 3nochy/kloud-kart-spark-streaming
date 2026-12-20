@@ -164,7 +164,8 @@ def record_progress(query_name: str, batch_id: int, started_at: str, watermark: 
     Retried like the batch writes: reconcile.py reads these records to know which
     scoreboard batches finished, so one lost in an outage would fail the proof.
     """
-    def write():
+
+    def write() -> None:
         with psycopg.connect() as connection:
             connection.execute(
                 "INSERT INTO stream_progress (query_name, batch_id, batch_started_at, "
@@ -173,4 +174,5 @@ def record_progress(query_name: str, batch_id: int, started_at: str, watermark: 
                 "batch_started_at = EXCLUDED.batch_started_at, watermark = EXCLUDED.watermark, "
                 "input_rows = EXCLUDED.input_rows, duration_ms = EXCLUDED.duration_ms",
                 (query_name, batch_id, started_at, watermark, input_rows, duration_ms))
+
     with_retries(write, f"progress record of {query_name} batch {batch_id}")

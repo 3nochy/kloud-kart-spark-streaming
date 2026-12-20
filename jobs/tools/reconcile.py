@@ -206,6 +206,11 @@ def check(results, name, passed, detail):
     print(f"  {'PASS' if passed else 'FAIL'}  {name}: {detail}")
 
 
+def per_event_type(counts):
+    """'N view, N cart_add, N purchase' from counts keyed by event type."""
+    return ", ".join(f"{counts[event_type]:,} {event_type}" for event_type in EVENT_TYPE_COLUMNS)
+
+
 def landed_at(path):
     return datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).replace(tzinfo=None)
 
@@ -244,7 +249,7 @@ def reconcile(landing, checkpoints, query, table, source, window_minutes):
         print(f"Still arriving, not checked: {len(arriving):,} file(s) that landed less than "
               f"{LOAD_GRACE.seconds} s before the snapshot")
     by_type = Counter(event["event_type"] for event in raw_events.values())
-    print("Expected events: " + ", ".join(f"{by_type[t]:,} {t}" for t in EVENT_TYPE_COLUMNS))
+    print("Expected events: " + per_event_type(by_type))
 
     results = []
     print("\nRaw events and quarantine")
@@ -254,7 +259,7 @@ def reconcile(landing, checkpoints, query, table, source, window_minutes):
           f"{len(db_events):,} rows; {len(missing):,} expected keys missing, "
           f"{len(extra):,} keys not in the feed")
     stored = Counter(db_events.values())
-    print("        stored: " + ", ".join(f"{stored[t]:,} {t}" for t in EVENT_TYPE_COLUMNS))
+    print("        stored: " + per_event_type(stored))
     check(results, "quarantined_rows", db_rejects == raw_rejects,
           f"{len(db_rejects):,} rows; {len(raw_rejects - db_rejects):,} missing, "
           f"{len(db_rejects - raw_rejects):,} unexpected")
@@ -281,12 +286,14 @@ def reconcile(landing, checkpoints, query, table, source, window_minutes):
     over = [cell for cell in board if board[cell] > raw_cells[cell]]
     check(results, "never above the raw events", not over,
           f"{len(over):,} of {len(board):,} window-category counts exceed the distinct events")
+    board_totals = Counter()
+    for (_, _, column), count in board.items():
+        board_totals[column] += count
     check(results, "equal to the expected counts", not differing,
           f"{len(differing):,} window-category counts differ; totals "
-          + ", ".join(f"{sum(c for k, c in board.items() if k[2] == col):,} {col}"
-                      for col in EVENT_TYPE_COLUMNS.values()))
-    print("        left out as later than the watermark: "
-          + ", ".join(f"{too_late[t]:,} {t}" for t in EVENT_TYPE_COLUMNS))
+          + ", ".join(f"{board_totals[column]:,} {column}"
+                      for column in EVENT_TYPE_COLUMNS.values()))
+    print("        left out as later than the watermark: " + per_event_type(too_late))
 
     verdict = "everything matches" if all(results) else "MISMATCH"
     print(f"\nResult: {verdict}")

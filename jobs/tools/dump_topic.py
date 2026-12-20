@@ -33,26 +33,27 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
 
     consumer = KafkaConsumer(bootstrap_servers=args.bootstrap, enable_auto_commit=False)
-    partitions = [TopicPartition(args.topic, p)
-                  for p in sorted(consumer.partitions_for_topic(args.topic))]
+    partitions = [TopicPartition(args.topic, number)
+                  for number in sorted(consumer.partitions_for_topic(args.topic))]
     consumer.assign(partitions)
     consumer.seek_to_beginning(*partitions)
     end = consumer.end_offsets(partitions)
 
     rows = defaultdict(list)
-    done = {tp for tp in partitions if end[tp] == 0}
+    done = {topic_partition for topic_partition in partitions if end[topic_partition] == 0}
     while len(done) < len(partitions):
-        for tp, messages in consumer.poll(timeout_ms=POLL_TIMEOUT_MS).items():
+        for topic_partition, messages in consumer.poll(timeout_ms=POLL_TIMEOUT_MS).items():
             for message in messages:
-                if message.offset >= end[tp]:
-                    done.add(tp)
+                if message.offset >= end[topic_partition]:
+                    done.add(topic_partition)
                     continue
                 headers = dict(message.headers or [])
                 name = headers.get("batch_file", b"").decode("utf-8") \
-                    or f"no-batch-file-partition-{tp.partition}"
-                rows[name].append((tp.partition, message.offset, message.value.decode("utf-8")))
-                if message.offset == end[tp] - 1:
-                    done.add(tp)
+                    or f"no-batch-file-partition-{topic_partition.partition}"
+                rows[name].append((topic_partition.partition, message.offset,
+                                   message.value.decode("utf-8")))
+                if message.offset == end[topic_partition] - 1:
+                    done.add(topic_partition)
     consumer.close()
 
     with (args.out / "messages.csv").open("w", newline="", encoding="utf-8") as handle:
@@ -60,12 +61,13 @@ def main():
         writer.writerow(["batch_file", "line", "partition", "offset"])
         for name, messages in sorted(rows.items()):
             messages.sort()
-            (args.out / name).write_text("".join(m[2] + "\n" for m in messages),
+            (args.out / name).write_text("".join(value + "\n" for _, _, value in messages),
                                          encoding="utf-8")
-            writer.writerows((name, line, p, o) for line, (p, o, _) in enumerate(messages))
-    total = sum(len(m) for m in rows.values())
+            writer.writerows((name, line, partition, offset)
+                             for line, (partition, offset, _) in enumerate(messages))
+    total = sum(len(messages) for messages in rows.values())
     print(f"{total:,} messages from {len(partitions)} partitions "
-          f"(end offsets {', '.join(str(end[tp]) for tp in partitions)}) "
+          f"(end offsets {', '.join(str(end[topic_partition]) for topic_partition in partitions)}) "
           f"into {len(rows):,} batch files in {args.out}")
 
 

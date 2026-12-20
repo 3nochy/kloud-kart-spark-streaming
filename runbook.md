@@ -91,6 +91,8 @@ For the scoreboard, a `scoreboard batch` line appears about every 30 s while fil
 
 **Down** is no process at all.
 
+**The alert itself** is healthy when `docker compose ps freshness-alert` shows `(healthy)`. `(unhealthy)` means its check loop has stopped, so nothing would email about stale data: restart it with `docker compose --profile alerts restart freshness-alert`.
+
 ## The freshness alert fired
 
 The email says how far behind the data is and which file has waited longest. Act in this order:
@@ -122,7 +124,7 @@ The process is running but the data is behind.
   ```
 
   Wait for `pgrep` to show nothing, then [Start the job](#start-the-job). If `pgrep` still shows it after a minute, use `pkill -KILL` instead; that is safe too.
-- **Database slow or refusing connections:** the job retries each write three times, 5 s apart, then stops. Check `docker compose ps`, then as above.
+- **Database slow or refusing connections:** the job keeps retrying each write for at least 2 minutes (25 attempts, 5 s apart), then stops. Check `docker compose ps`, then as above.
 
 ## Drill 1: the job died mid-batch
 

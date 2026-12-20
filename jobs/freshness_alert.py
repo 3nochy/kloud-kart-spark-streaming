@@ -49,6 +49,11 @@ HEARTBEAT_CHECKS = 60
 # without limit.
 LOOKBACK = timedelta(hours=24)
 FEED_FILE_GLOB = "events_*.csv"
+# Rewritten at every check; the container's health check fails once it is a minute
+# old, which shows a hung watcher in "docker compose ps" (docker-compose.yml).
+ALIVE_FILE = Path("/tmp/freshness_alert.alive")
+# A mail server that does not answer must not hold up the next check for long.
+SMTP_TIMEOUT_SECONDS = 10
 SENDER = "freshness-alert@kloudkart.example"
 FIRST_STEPS = """What to do first (runbook.md, "The freshness alert fired"):
   1. Is the job running?   docker compose exec spark pgrep -af shopper_stream.py
@@ -103,7 +108,8 @@ def send_email(subject, body):
     message["To"] = os.environ["ALERT_EMAIL_TO"]
     message["Subject"] = subject
     message.set_content(body)
-    with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.environ["SMTP_PORT"]), timeout=10) as smtp:
+    with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.environ["SMTP_PORT"]),
+                      timeout=SMTP_TIMEOUT_SECONDS) as smtp:
         smtp.send_message(message)
     LOG.info("sent: %s", subject)
 
@@ -204,6 +210,7 @@ def main():
     failing_since, outage_notified = None, False
     while True:
         started = datetime.now(timezone.utc)
+        ALIVE_FILE.touch()
         try:
             with psycopg.connect(autocommit=True) as connection:
                 healthy_streak = check_once(connection, landing, since, healthy_streak,

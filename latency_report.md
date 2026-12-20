@@ -39,11 +39,11 @@ A file of shopper events must be queryable in PostgreSQL within **30 seconds** o
 
 ## Results
 
-| Scenario | Runs | Median | p95 | Worst | Target met? |
+| Scenario | Runs | Median (s) | p95 (s) | Worst (s) | Target met? |
 |---|---|---|---|---|---|
-| Normal feed, job running: 400 files, 21:16:07–21:36:09 UTC ([evidence](evidence/latency_normal_feed.txt)) | 1 | 3.3 s | 5.8 s | 12.5 s | Yes: 0 files over 30 s |
-| Job killed 2 minutes into a 6-minute feed, restarted 69 s later: 120 files ([evidence](evidence/latency_restart.txt)) | 1 | 4.1 s | 77.4 s | 95.4 s | No: 22 files over 30 s, all landed during the outage |
-| Three times today's traffic plus a flash sale, 160 events/s ([load_test_report.md](load_test_report.md)) | 1 | 3.4 s | 5.8 s | 8.1 s | Yes: 0 files over 30 s |
+| Normal feed, job running: 400 files, 21:16:07–21:36:09 UTC ([evidence](evidence/latency_normal_feed.txt)) | 1 | 3.3 | 5.8 | 12.5 | Yes: 0 files over 30 s |
+| Job killed 2 minutes into a 6-minute feed, restarted 69 s later: 120 files ([evidence](evidence/latency_restart.txt)) | 1 | 4.1 | 77.4 | 95.4 | No: 22 files over 30 s, all landed during the outage |
+| Three times today's traffic plus a flash sale, 160 events/s ([load_test_report.md](load_test_report.md)) | 1 | 3.4 | 5.8 | 8.1 | Yes: 0 files over 30 s |
 
 **Normal feed.** The feed delivered 31,657 rows in 20 minutes 2 seconds, **about 26 events per second**; that is the load test's baseline. The other figures for the run: minimum 0.5 s, p99 7.5 s, mean 3.5 s. Where the time goes:
 
@@ -70,8 +70,8 @@ Spark lists the landing folder on every trigger and writes several small checkpo
 
 | Query / stage | Before: Windows folder, bind-mounted | After: WSL Linux disk, bind-mounted | Change |
 |---|---|---|---|
-| Write 3,000 small files | 11.82 s | 0.32 s | 37× faster |
-| List them and read their sizes | 2,451 ms | 7 ms | 350× faster |
+| Write 3,000 small files (s) | 11.82 | 0.32 | 37× faster |
+| List them and read their sizes (ms) | 2,451 | 7 | 350× faster |
 
 The container's own disk took 0.50 s and 10 ms. That is no faster than the WSL disk, and it would lose the files whenever the container was rebuilt. So `.env` points `LANDING_DIR` and `CHECKPOINT_DIR` at folders on the WSL Linux disk, and the generator writes straight into them.
 

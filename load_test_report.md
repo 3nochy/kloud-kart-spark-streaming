@@ -41,33 +41,33 @@ Each step must keep every file queryable within **30 seconds** of landing. The t
 
 Every generated row was loaded at every step. Raw figures: [evidence/load_test.csv](evidence/load_test.csv) and [evidence/load_test_3840.csv](evidence/load_test_3840.csv), with the printed runs in [evidence/load_test_run.txt](evidence/load_test_run.txt) and [evidence/load_test_3840_run.txt](evidence/load_test_3840_run.txt).
 
-| Scenario | Runs | Median | p95 | Worst | Target met? |
+| Scenario (rates in events/s) | Runs | Median (s) | p95 (s) | Worst (s) | Target met? |
 |---|---|---|---|---|---|
-| Normal feed: achieved 26.2 events/s | 1 | 3.1 s | 5.5 s | 5.7 s | Yes |
-| Flash sale: achieved 63.8 events/s | 1 | 3.3 s | 5.6 s | 5.8 s | Yes |
-| Asked 80 (3× today): achieved 79.9 | 1 | 3.5 s | 5.6 s | 6.6 s | Yes |
-| Asked 160 (3× today plus a flash sale): achieved 159.9 | 1 | 3.4 s | 5.8 s | 8.1 s | Yes |
-| Asked 320: achieved 319.8 | 1 | 3.6 s | 6.3 s | 8.5 s | Yes |
-| Asked 640: achieved 639.6 | 1 | 4.2 s | 7.5 s | 9.6 s | Yes |
-| Asked 1,280: achieved 1,279.1 | 1 | 4.7 s | 9.5 s | 11.7 s | Yes |
-| Asked 2,560: achieved 2,557.7 | 1 | 11.4 s | 20.8 s | 24.3 s | Yes |
-| Asked 3,840: achieved 3,832.6 | 1 | 144.4 s | 184.8 s | 191.7 s | No: 7,154 of 8,545 files over 30 s |
-| Asked 5,120: achieved 5,108.2 | 1 | 174.2 s | 214.9 s | 223.8 s | No: 10,338 of 11,381 files over 30 s |
+| Normal feed: achieved 26.2 events/s | 1 | 3.1 | 5.5 | 5.7 | Yes |
+| Flash sale: achieved 63.8 events/s | 1 | 3.3 | 5.6 | 5.8 | Yes |
+| Asked 80 (3× today): achieved 79.9 | 1 | 3.5 | 5.6 | 6.6 | Yes |
+| Asked 160 (3× today plus a flash sale): achieved 159.9 | 1 | 3.4 | 5.8 | 8.1 | Yes |
+| Asked 320: achieved 319.8 | 1 | 3.6 | 6.3 | 8.5 | Yes |
+| Asked 640: achieved 639.6 | 1 | 4.2 | 7.5 | 9.6 | Yes |
+| Asked 1,280: achieved 1,279.1 | 1 | 4.7 | 9.5 | 11.7 | Yes |
+| Asked 2,560: achieved 2,557.7 | 1 | 11.4 | 20.8 | 24.3 | Yes |
+| Asked 3,840: achieved 3,832.6 | 1 | 144.4 | 184.8 | 191.7 | No: 7,154 of 8,545 files over 30 s |
+| Asked 5,120: achieved 5,108.2 | 1 | 174.2 | 214.9 | 223.8 | No: 10,338 of 11,381 files over 30 s |
 
 Resources and batches at each step:
 
-| Step | Files | Rows | Drain | Events batches: median / max | Largest batch | Spark CPU avg / peak | Spark memory peak | PostgreSQL CPU avg / peak |
+| Step (events/s) | Files | Rows | Drain (s) | Events batches: median / max (s) | Largest batch (rows) | Spark CPU avg / peak (% of one CPU) | Spark memory peak (MiB) | PostgreSQL CPU avg / peak (% of one CPU) |
 |---|---:|---:|---:|---|---:|---|---:|---|
-| normal | 60 | 4,718 | 6 s | 0.7 s / 2.2 s | 224 rows | 38% / 196% | 2,175 MiB | 2% / 10% |
-| flash | 60 | 11,527 | 6 s | 0.7 s / 1.7 s | 488 | 34% / 196% | 2,194 MiB | 3% / 44% |
-| 80 | 186 | 14,448 | 6 s | 0.8 s / 2.2 s | 492 | 36% / 173% | 2,612 MiB | 3% / 15% |
-| 160 | 365 | 28,817 | 6 s | 0.7 s / 3.4 s | 862 | 36% / 194% | 2,727 MiB | 4% / 46% |
-| 320 | 725 | 57,633 | 6 s | 0.8 s / 3.7 s | 1,696 | 37% / 196% | 2,415 MiB | 4% / 14% |
-| 640 | 1,431 | 115,263 | 6 s | 1.3 s / 4.7 s | 3,309 | 60% / 198% | 2,526 MiB | 5% / 56% |
-| 1,280 | 2,849 | 230,459 | 6 s | 1.7 s / 6.7 s | 8,697 | 85% / 201% | 2,662 MiB | 6% / 56% |
-| 2,560 | 5,696 | 460,856 | 6 s | 4.9 s / 15.2 s | 39,410 | 155% / 201% | 2,863 MiB | 15% / 79% |
-| 3,840 | 8,545 | 691,228 | 131 s | 6.4 s / 127.4 s | 251,484 | 181% / 229% | 3,269 MiB | 12% / 119% |
-| 5,120 | 11,381 | 921,601 | 164 s | 26.5 s / 147.5 s | 397,693 | 179% / 202% | 3,406 MiB | 14% / 127% |
+| normal | 60 | 4,718 | 6 | 0.7 / 2.2 | 224 | 38 / 196 | 2,175 | 2 / 10 |
+| flash | 60 | 11,527 | 6 | 0.7 / 1.7 | 488 | 34 / 196 | 2,194 | 3 / 44 |
+| 80 | 186 | 14,448 | 6 | 0.8 / 2.2 | 492 | 36 / 173 | 2,612 | 3 / 15 |
+| 160 | 365 | 28,817 | 6 | 0.7 / 3.4 | 862 | 36 / 194 | 2,727 | 4 / 46 |
+| 320 | 725 | 57,633 | 6 | 0.8 / 3.7 | 1,696 | 37 / 196 | 2,415 | 4 / 14 |
+| 640 | 1,431 | 115,263 | 6 | 1.3 / 4.7 | 3,309 | 60 / 198 | 2,526 | 5 / 56 |
+| 1,280 | 2,849 | 230,459 | 6 | 1.7 / 6.7 | 8,697 | 85 / 201 | 2,662 | 6 / 56 |
+| 2,560 | 5,696 | 460,856 | 6 | 4.9 / 15.2 | 39,410 | 155 / 201 | 2,863 | 15 / 79 |
+| 3,840 | 8,545 | 691,228 | 131 | 6.4 / 127.4 | 251,484 | 181 / 229 | 3,269 | 12 / 119 |
+| 5,120 | 11,381 | 921,601 | 164 | 26.5 / 147.5 | 397,693 | 179 / 202 | 3,406 | 14 / 127 |
 
 What the steps show:
 

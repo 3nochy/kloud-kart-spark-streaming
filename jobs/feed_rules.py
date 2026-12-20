@@ -71,7 +71,8 @@ def read_topic_lines(spark: SparkSession, bootstrap: str, topic: str) -> DataFra
     would have been in, so a re-sent batch keeps its rows' keys and its own record in
     ingested_files; the broker's timestamp stands in for the file's landing time.
     """
-    batch_file = F.try_element_at(F.filter("headers", lambda h: h.key == "batch_file"), F.lit(1))
+    batch_file = F.try_element_at(
+        F.filter("headers", lambda header: header.key == "batch_file"), F.lit(1))
     return (
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", bootstrap)

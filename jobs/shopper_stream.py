@@ -79,8 +79,9 @@ class ProgressRecorder(StreamingQueryListener):
                             progress.eventTime.get("watermark"), progress.numInputRows,
                             progress.durationMs.get("triggerExecution", 0))
         except psycopg.Error:
-            # The record is diagnostic; losing one must not stop events loading.
-            # reconcile.py reports any scoreboard batch whose record is missing.
+            # record_progress has already retried for 2 minutes. Losing a record must
+            # not stop events loading; reconcile.py reports the files of a scoreboard
+            # batch with no record, so the gap is seen rather than hidden.
             LOG.warning("could not record progress of %s batch %d",
                         progress.name, progress.batchId, exc_info=True)
 
