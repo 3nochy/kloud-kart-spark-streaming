@@ -15,6 +15,13 @@ Run it when no file is waiting to be loaded; it exits 1 if anything differs.
 
     docker compose exec spark python3 /opt/kloudkart/jobs/tools/reconcile.py \
         --landing /opt/kloudkart/landing --checkpoints /opt/kloudkart/checkpoints
+
+For the topic version of the job, --landing is a copy of the topic made by
+dump_topic.py, and each message's micro-batch comes from its offset:
+
+    docker compose exec -e PGOPTIONS="-c search_path=topic" spark sh -c \
+        'cd /opt/kloudkart/jobs/tools && python3 reconcile.py --source topic \
+         --landing /tmp/topic_dump --checkpoints /opt/kloudkart/checkpoints/topic'
 """
 
 import argparse
@@ -32,6 +39,10 @@ import psycopg
 from profile_feed import EVENT_TYPES, FEED_COLUMNS, outcome, parse_event_time, unit_price_ghs
 
 HEADER_PREFIX = "event_id,"
+# The job reads columns by position and accepts a row of 12 columns, or 13 with
+# ab_variant, whatever the file's header says (feed_rules.ACCEPTED_WIDTHS): a file
+# headed with ab_variant can hold rows without it, and topic messages have no header.
+WIDE_COLUMNS = FEED_COLUMNS + ["ab_variant"]
 EVENT_TYPE_COLUMNS = {"view": "views", "cart_add": "cart_adds", "purchase": "purchases"}
 
 
@@ -51,18 +62,21 @@ def event_key(record, event_time):
 
 
 def read_landing(landing, catalog):
-    """Expected events, quarantined lines and per-file row counts from the files themselves."""
+    """Expected events, quarantined lines and per-file row counts from the files themselves.
+
+    Each event remembers every (file, line) it arrived in, so the scoreboard check can
+    find the micro-batch that first read it: by file for the folder, by message for
+    the topic.
+    """
     events, rejects, files, rows = {}, set(), {}, 0
     for path in sorted(landing.glob("events_*.csv")):
         lines = path.read_text(encoding="utf-8").splitlines()
-        header = next(csv.reader([lines[0]])) if lines and lines[0].startswith(HEADER_PREFIX) \
-            else None
-        body = lines[1:] if header else lines
+        body = lines[1:] if lines and lines[0].startswith(HEADER_PREFIX) else lines
         files[path.name] = len(body)
-        for line in body:
+        for number, line in enumerate(body):
             rows += 1
             values = next(csv.reader([line]), [])
-            columns = header or FEED_COLUMNS
+            columns = WIDE_COLUMNS if len(values) == len(WIDE_COLUMNS) else FEED_COLUMNS
             record = dict(zip(columns, values), _width=len(values), _columns=columns)
             for column in FEED_COLUMNS:
                 record.setdefault(column, "")
@@ -72,16 +86,16 @@ def read_landing(landing, catalog):
             event_time = parse_event_time(record["event_time"])
             key = event_key(record, event_time)
             event = events.setdefault(key, {
-                "event_time": event_time, "files": set(),
+                "event_time": event_time, "arrivals": set(),
                 "event_type": EVENT_TYPES[record["event_type"].lower()],
                 "category": catalog[record["product_id"]][0],
             })
-            event["files"].add(path.name)
+            event["arrivals"].add((path.name, number))
     return events, rejects, files, rows
 
 
-def scoreboard_batches(checkpoints, query):
-    """File name to the scoreboard batch that read it, from the query's file-source log."""
+def file_batches(checkpoints, query):
+    """(file, line) to the scoreboard batch that read it, from the query's file-source log."""
     batch_of = {}
     for log in (checkpoints / query / "sources" / "0").iterdir():
         # Hidden .crc files beside each log entry are Spark's binary checksums.
@@ -90,7 +104,28 @@ def scoreboard_batches(checkpoints, query):
         for line in log.read_text(encoding="utf-8").splitlines()[1:]:
             entry = json.loads(line)
             batch_of[Path(entry["path"]).name] = entry["batchId"]
-    return batch_of
+    return lambda name, _line: batch_of.get(name)
+
+
+def message_batches(checkpoints, query, landing):
+    """(file, line) to the scoreboard batch that read it, for a copy of the topic.
+
+    Each micro-batch's entry in the offset log ends with the offset, per partition,
+    it read up to (exclusive); dump_topic.py recorded every row's partition and offset.
+    """
+    ends = []
+    for log in (checkpoints / query / "offsets").iterdir():
+        if log.name.isdigit():
+            positions = json.loads(log.read_text(encoding="utf-8").splitlines()[2])
+            ends.append((int(log.name), next(iter(positions.values()))))
+    ends.sort()
+    batch_of = {}
+    with (landing / "messages.csv").open(newline="") as handle:
+        for row in csv.DictReader(handle):
+            offset, partition = int(row["offset"]), row["partition"]
+            batch_of[(row["batch_file"], int(row["line"]))] = next(
+                (batch for batch, end in ends if offset < end.get(partition, 0)), None)
+    return lambda name, line: batch_of.get((name, line))
 
 
 def expected_scoreboard(events, batch_of, watermarks):
@@ -98,9 +133,10 @@ def expected_scoreboard(events, batch_of, watermarks):
     counts, too_late, unknown = Counter(), Counter(), set()
     for event in events.values():
         # The scoreboard first saw an event in the earliest batch that read any copy of it.
-        batches = [batch_of.get(name) for name in event["files"]]
+        batches = [batch_of(name, line) for name, line in event["arrivals"]]
         if None in batches:
-            unknown.update(name for name in event["files"] if batch_of.get(name) is None)
+            unknown.update(name for name, line in event["arrivals"]
+                           if batch_of(name, line) is None)
             continue
         batch = min(batches)
         if batch not in watermarks:
@@ -147,7 +183,7 @@ def check(results, name, passed, detail):
     print(f"  {'PASS' if passed else 'FAIL'}  {name}: {detail}")
 
 
-def reconcile(landing, checkpoints, query, table):
+def reconcile(landing, checkpoints, query, table, source):
     catalog, db_events, db_rejects, db_files, watermarks, board = read_database(query, table)
     events, rejects, files, rows = read_landing(landing, catalog)
     print(f"Reconciled at {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC")
@@ -177,7 +213,8 @@ def reconcile(landing, checkpoints, query, table):
 
     print(f"\nScoreboard: query {query}, table {table}")
     expected, too_late, unknown = expected_scoreboard(
-        events, scoreboard_batches(checkpoints, query), watermarks)
+        events, file_batches(checkpoints, query) if source == "folder"
+        else message_batches(checkpoints, query, landing), watermarks)
     if unknown:
         check(results, "batches known", False, f"no scoreboard batch or watermark for "
               f"{len(unknown):,}: {sorted(unknown)[:3]}")
@@ -203,7 +240,10 @@ def reconcile(landing, checkpoints, query, table):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--landing", type=Path, required=True, help="folder of events_*.csv")
+    parser.add_argument("--landing", type=Path, required=True,
+                        help="folder of events_*.csv, or dump_topic.py's copy of the topic")
+    parser.add_argument("--source", choices=["folder", "topic"], default="folder",
+                        help="what the job read: the landing folder or the topic")
     parser.add_argument("--checkpoints", type=Path, required=True,
                         help="the job's checkpoint folder")
     parser.add_argument("--scoreboard-query", default="scoreboard",
@@ -214,8 +254,10 @@ def main():
     for folder in (args.landing, args.checkpoints):
         if not folder.is_dir():
             parser.error(f"{folder} is not a folder")
+    if args.source == "topic" and not (args.landing / "messages.csv").is_file():
+        parser.error(f"{args.landing} has no messages.csv; make it with dump_topic.py")
     sys.exit(0 if reconcile(args.landing, args.checkpoints, args.scoreboard_query,
-                            args.scoreboard_table) else 1)
+                            args.scoreboard_table, args.source) else 1)
 
 
 if __name__ == "__main__":

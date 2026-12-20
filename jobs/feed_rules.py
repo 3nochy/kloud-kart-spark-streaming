@@ -63,6 +63,35 @@ def read_feed_lines(spark: SparkSession, landing_dir: str) -> DataFrame:
     )
 
 
+def read_topic_lines(spark: SparkSession, bootstrap: str, topic: str) -> DataFrame:
+    """Stream every message on the topic as the same columns read_feed_lines gives.
+
+    Each message is one feed row with no line ending, and no header is published
+    (event_generator.py, --sink kafka). The batch_file header names the file the row
+    would have been in, so a re-sent batch keeps its rows' keys and its own record in
+    ingested_files; the broker's timestamp stands in for the file's landing time.
+    """
+    batch_file = F.try_element_at(F.filter("headers", lambda h: h.key == "batch_file"), F.lit(1))
+    return (
+        spark.readStream.format("kafka")
+        .option("kafka.bootstrap.servers", bootstrap)
+        .option("subscribe", topic)
+        # A new checkpoint reads the topic from its first message, as a new folder
+        # checkpoint reads every file already landed.
+        .option("startingOffsets", "earliest")
+        .option("includeHeaders", "true")
+        .load()
+        .select(
+            F.col("value").cast("string").alias("raw_line"),
+            # ingested_files needs a name; a message without the header gets its partition's
+            F.coalesce(F.decode(batch_file.value, "UTF-8"),
+                       F.concat(F.lit("no-batch-file-partition-"), F.col("partition")))
+            .alias("source_file"),
+            F.col("timestamp").alias("file_landed_at"),
+        )
+    )
+
+
 def field_count(line: Column) -> Column:
     """Number of CSV fields, ignoring commas inside quotes such as "Accra, Greater Accra"."""
     return F.size(F.split(F.regexp_replace(line, r'"[^"]*"', ""), ",", -1))

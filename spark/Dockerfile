@@ -33,8 +33,10 @@ RUN set -eux; cd /opt/spark/jars; \
     chmod 644 /opt/spark/jars/*.jar
 
 # psycopg lets a foreachBatch function run SQL (e.g. INSERT ... ON CONFLICT)
-# that the plain JDBC writer can't express.
-RUN pip install --no-cache-dir "psycopg[binary]==3.3.6"
+# that the plain JDBC writer can't express. kafka-python is what the generator
+# needs for --sink kafka, and what the queue-swap proof reads the topic with, so
+# both run in this container instead of needing it on the host.
+RUN pip install --no-cache-dir "psycopg[binary]==3.3.6" "kafka-python==3.0.11"
 
 RUN mkdir -p /opt/kloudkart/landing /opt/kloudkart/checkpoints /opt/kloudkart/jobs \
     && chown -R spark:spark /opt/kloudkart

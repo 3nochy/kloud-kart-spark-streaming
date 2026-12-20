@@ -76,8 +76,11 @@ def write_event_batch(cleaned: DataFrame, batch_id: int) -> None:
         rejects = rows_for_copy(quarantined_rows(cleaned).dropDuplicates(["quarantine_key"]),
                                 QUARANTINE_COLUMNS)
         files = rows_for_copy(
-            cleaned.groupBy("source_file", "file_landed_at")
-            .agg(F.count_if(~F.col("is_header")).alias("rows_read")),
+            # A file lands at one moment; a topic batch's messages each carry their own
+            # broker time, so its earliest stands for the batch.
+            cleaned.groupBy("source_file")
+            .agg(F.min("file_landed_at").alias("file_landed_at"),
+                 F.count_if(~F.col("is_header")).alias("rows_read")),
             ["source_file", "file_landed_at", "rows_read"])
     finally:
         cleaned.unpersist()
@@ -102,10 +105,15 @@ def write_event_batch(cleaned: DataFrame, batch_id: int) -> None:
                            "ON CONFLICT (quarantine_key) DO NOTHING")
             counts["new_rejects"] = cursor.rowcount
             # Last, so each file's loaded_at is as close as possible to the commit
-            # that makes its rows visible.
+            # that makes its rows visible. A topic batch whose messages straddle two
+            # micro-batches arrives in parts: a later batch adds its part's rows, while
+            # a replay of the same batch changes nothing.
             cursor.executemany(
                 "INSERT INTO ingested_files (source_file, file_landed_at, rows_read, batch_id) "
-                "VALUES (%s, %s, %s, %s) ON CONFLICT (source_file) DO NOTHING",
+                "VALUES (%s, %s, %s, %s) ON CONFLICT (source_file) DO UPDATE SET "
+                "rows_read = ingested_files.rows_read + excluded.rows_read, "
+                "batch_id = excluded.batch_id "
+                "WHERE ingested_files.batch_id <> excluded.batch_id",
                 [(*row, batch_id) for row in files])
 
     with_retries(write, f"events batch {batch_id}")

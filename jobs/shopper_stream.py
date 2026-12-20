@@ -1,6 +1,7 @@
 """Kloud Kart's live shopper-event job.
 
-Runs two streaming queries over the landing folder until stopped:
+Runs two streaming queries over the landing folder, or with FEED_SOURCE=kafka over
+the shopper-events topic, until stopped:
 
   events      every line checked; new events, quarantined rows and one record
               per file written to PostgreSQL in one transaction per batch.
@@ -11,6 +12,12 @@ Each query has its own checkpoint, so a change that breaks the scoreboard's
 saved state (incident drill 2) leaves the events query's position untouched.
 
     docker compose exec spark spark-submit /opt/kloudkart/jobs/shopper_stream.py
+
+The topic version writes the same tables in the database's topic schema here, to keep
+its proof apart from the folder's (decisions/ADR-006-queue-swap.md):
+
+    docker compose exec -e FEED_SOURCE=kafka -e PGOPTIONS="-c search_path=topic" \
+        spark spark-submit /opt/kloudkart/jobs/shopper_stream.py
 """
 
 import logging
@@ -23,7 +30,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.streaming import StreamingQueryListener
 
-from feed_rules import accepted_events, clean_feed, read_feed_lines
+from feed_rules import accepted_events, clean_feed, read_feed_lines, read_topic_lines
 from postgres_sink import (
     load_catalog, record_progress, write_event_batch, write_scoreboard_batch,
 )
@@ -48,6 +55,11 @@ LATE_EVENT_ALLOWANCE = "30 minutes"
 # beside the old one instead of over it (runbook.md, "Drill 2").
 SCOREBOARD_QUERY = "scoreboard"
 SCOREBOARD_TABLE = "category_scoreboard"
+# Where the feed comes from: the landing folder, or with FEED_SOURCE=kafka the topic
+# (decisions/ADR-006-queue-swap.md). The topic version keeps its checkpoints in their
+# own folder, so the two never read each other's position.
+TOPIC_CHECKPOINT_FOLDER = "topic"
+DEFAULT_TOPIC = "shopper-events"
 # Local mode on the two cores the container is given: one shuffle partition
 # per core, instead of Spark's 200, keeps each small batch quick.
 SHUFFLE_PARTITIONS = 2
@@ -104,7 +116,9 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # The Python-to-JVM bridge logs every callback at INFO, which buries the batch lines.
     logging.getLogger("py4j").setLevel(logging.WARNING)
-    landing_dir = os.environ["LANDING_DIR"]
+    source = os.environ.get("FEED_SOURCE", "folder")
+    if source not in ("folder", "kafka"):
+        raise SystemExit(f"FEED_SOURCE must be folder or kafka, not {source!r}")
     checkpoints = Path(os.environ["CHECKPOINT_DIR"])
 
     spark = (
@@ -117,7 +131,14 @@ def main() -> None:
 
     spark.streams.addListener(ProgressRecorder())
     catalog = spark.createDataFrame(load_catalog(), "product_id STRING, category STRING")
-    cleaned = clean_feed(read_feed_lines(spark, landing_dir), catalog)
+    if source == "kafka":
+        reading = os.environ.get("KAFKA_TOPIC", DEFAULT_TOPIC)
+        lines = read_topic_lines(spark, os.environ["KAFKA_BOOTSTRAP"], reading)
+        checkpoints = checkpoints / TOPIC_CHECKPOINT_FOLDER
+    else:
+        reading = os.environ["LANDING_DIR"]
+        lines = read_feed_lines(spark, reading)
+    cleaned = clean_feed(lines, catalog)
 
     events = (
         cleaned.writeStream.queryName("events")
@@ -135,7 +156,7 @@ def main() -> None:
         .start()
     )
     LOG.info("started: events query %s, scoreboard query %s, reading %s",
-             events.id, scoreboard.id, landing_dir)
+             events.id, scoreboard.id, reading)
     # If either query fails, stop the job so the failure is seen and both
     # restart together from their checkpoints (runbook.md).
     spark.streams.awaitAnyTermination()
