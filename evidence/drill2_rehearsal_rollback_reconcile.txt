@@ -1,0 +1,18 @@
+Reconciled at 2026-12-20 02:05:20 UTC against the tables as they stood at 02:05:14
+Landing folder: 1,126 files, 108,901 rows; expected 106,718 distinct events and 1,455 distinct quarantined lines
+Still arriving, not checked: 1 file(s) that landed less than 60 s before the snapshot
+Expected events: 89,937 view, 13,714 cart_add, 3,067 purchase
+
+Raw events and quarantine
+  PASS  shopper_events: 106,718 rows; 0 expected keys missing, 0 keys not in the feed
+        stored: 89,937 view, 13,714 cart_add, 3,067 purchase
+  PASS  quarantined_rows: 1,455 rows; 0 missing, 0 unexpected
+  PASS  ingested_files: 1,126 files; 0 not loaded [], 0 with a different row count
+
+Scoreboard: query scoreboard, table category_scoreboard, 1-minute windows
+  PASS  read every file: 0 file(s) loaded but not read by a finished scoreboard batch 120 s after landing []
+  PASS  never above the raw events: 0 of 1,123 window-category counts exceed the distinct events
+  PASS  equal to the expected counts: 0 window-category counts differ; totals 89,310 views, 13,627 cart_adds, 3,047 purchases
+        left out as later than the watermark: 365 view, 50 cart_add, 12 purchase
+
+Result: everything matches

@@ -1,0 +1,39 @@
+Drill 2 rehearsal: scoreboard changed from 1-minute to 5-minute windows on a live feed
+Date: 2026-12-20 (UTC). Feed: event_generator.py --cohort cohort_1 --minutes 15, started 01:55:53.
+Steps follow runbook.md, "Drill 2: a scoreboard change the checkpoint cannot absorb".
+
+01:56:00  Step 1  SCOREBOARD_WINDOW "1 minute" -> "5 minutes", SCOREBOARD_QUERY "scoreboard_5min",
+                  SCOREBOARD_TABLE "category_scoreboard_5min"; reconcile.py --window-minutes 5
+01:57:11  Step 2  31 tests passed; table category_scoreboard_5min created
+01:57:17  Step 3  switch_over 01:57:17.111739, old_scoreboard_last_update 01:57:04.41929; job stopped
+01:57:27  Step 4  job started; events query resumed from its checkpoint, scoreboard_5min started empty
+01:57:52          freshness alert 5 fired (both queries busy with the rebuild)
+01:58:42          freshness alert 5 resolved, worst lag 45.5 s
+02:01:33  Step 5  reconcile on the live feed: everything matches (drill2_rehearsal_reconcile.txt),
+                  repeated at 02:01:46 and 02:01:52 with the same result
+02:02:10  Step 6  cart_conversion_watch re-pointed to category_scoreboard_5min; 4 categories, all normal
+02:02:35  Step 7  checkpoints/scoreboard moved to checkpoints/retired_scoreboard_20261220;
+                  events and scoreboard_5min kept advancing (batches 646 and 11 at 02:03:21)
+
+Batches around the switch-over (stream_progress):
+query_name       batch  started       watermark            input_rows  duration_ms
+scoreboard       102    01:57:00.001  2026-12-20 01:26:29         845         4613   last old batch
+events           580    01:57:15      -                           167          773   last before stop
+scoreboard_5min  0      01:57:27.203  1970-01-01 00:00:00      98,027       33,515   rebuild of the day
+events           581    01:57:27.588  -                           420       35,911   shared the CPUs
+scoreboard_5min  1      01:58:00.81   2026-12-20 01:27:26         851         4383   back to normal
+events           582    01:58:03.501  -                           895         3604   back to normal
+
+Events gap during the restart: 12 s (batch 580 at 01:57:15, batch 581 at 01:57:27).
+Old 1-minute table unchanged after the switch-over: max(updated_at) still 01:57:04.41929 at 02:01:52.
+
+Rollback rehearsal (runbook.md, "If the new version is wrong"), on the same live feed:
+02:04:16  job stopped; the three constants put back; checkpoints/retired_scoreboard_20261220
+          moved back to checkpoints/scoreboard; cart_conversion_watch re-pointed to
+          category_scoreboard with the unchanged sql/03_cart_conversion.sql
+02:04:17  job started
+02:04:28  scoreboard batch 103 caught up on the 7 minutes since the switch-over:
+          11,744 rows in 22.2 s; batch 104 at 02:04:50 back to normal (464 rows, 5.2 s)
+02:04:55  freshness alert 6 fired; resolved 02:05:25, worst lag 36.9 s
+02:05:14  reconcile with no options on the live feed: everything matches
+          (drill2_rehearsal_rollback_reconcile.txt)

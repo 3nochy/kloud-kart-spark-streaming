@@ -25,7 +25,7 @@ reconcile() { docker compose exec spark sh -c 'cd /opt/kloudkart/jobs/tools && p
     --landing /opt/kloudkart/landing --checkpoints /opt/kloudkart/checkpoints '"$*"; }
 ```
 
-Run `reconcile` at least a minute after the last file loaded: the scoreboard works in 30-second steps behind the raw table. If it fails only on `batches known`, or on scoreboard counts with every raw check passing, a scoreboard batch was still running: wait a minute and run it again.
+`reconcile` can run while the feed is live. It reads the tables at one moment and checks what they had finished by then; files that landed in the last 60 s and are not loaded yet are listed as `Still arriving, not checked`. A file still not loaded after 60 s, or not read by the scoreboard after 120 s, fails the check: the job is stuck or behind, so see [Running but slow](#running-but-slow).
 
 ## Start everything after a reboot
 
@@ -155,7 +155,7 @@ Nana asks for the scoreboard to be counted differently, for example by another t
    - change `category_counts` to the new counting;
    - set `SCOREBOARD_QUERY` to a new name, for example `"scoreboard_v2"`: the new query gets a new, empty checkpoint folder of that name;
    - if the columns change, set `SCOREBOARD_TABLE` to a new table and add its `CREATE TABLE` in a new file in `sql/`; update `SCOREBOARD_COLUMNS` in `jobs/postgres_sink.py` to match;
-   - change `expected_scoreboard` in `jobs/tools/reconcile.py` to count the same way, so the proof checks the new shape.
+   - for a new time window, nothing in `jobs/tools/reconcile.py` changes: step 5 passes the window length with `--window-minutes`. For a new grouping, change `expected_scoreboard` there to count the same way, so the proof checks the new shape.
 2. **Test** (the commands are at the top of each file in `jobs/tests/`) and create the new table:
 
    ```bash
@@ -172,21 +172,34 @@ Nana asks for the scoreboard to be counted differently, for example by another t
 5. **Prove the switch-over.** When the alert has resolved:
 
    ```bash
-   reconcile --scoreboard-query scoreboard_v2 --scoreboard-table <new table> | tee evidence/drill2_reconcile.txt
+   reconcile --scoreboard-query scoreboard_v2 --scoreboard-table <new table> \
+       --window-minutes <new window, in minutes> | tee evidence/drill2_reconcile.txt
    ```
 
-   `Result: everything matches` means every event in the landed files is counted exactly once in the new scoreboard, before and after the switch-over, apart from events that reached it later than its watermark allows. The first batch has no watermark yet, so the rebuilt history also includes late events the old version had to leave out: its totals for earlier minutes can be higher than the old ones, never lower.
-6. **Switch the analyst over** to the new table. Keep the old table as it was at the switch-over until the day is over, for comparison.
-7. **Retire the old checkpoint** once step 5 has passed. It is no longer read by anything:
+   The feed does not need to stop. `Result: everything matches` means every event in the landed files is counted exactly once in the new scoreboard, before and after the switch-over, apart from events that reached it later than its watermark allows. The first batch has no watermark yet, so the rebuilt history also includes late events the old version had to leave out: its totals for earlier minutes can be higher than the old ones, never lower.
+6. **Switch the analyst over** to the new table, and re-point the cart watch view, which reads the scoreboard table by name:
+
+   ```bash
+   sed 's/\bcategory_scoreboard\b/<new table>/g' sql/03_cart_conversion.sql | docker compose exec -T db \
+       sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1'
+   psql_db "SELECT * FROM cart_conversion_watch"
+   ```
+
+   Every category should appear with a status, as it did on the old table. With longer windows, `as_of` is the end of the newest window, so it can be up to one window ahead of the clock. Then make the same change in `sql/03_cart_conversion.sql`. Keep the old table as it was at the switch-over until the day is over, for comparison.
+7. **Retire the old checkpoint** once step 5 has passed. Nothing reads it any more, so the job can keep running:
 
    ```bash
    docker compose exec spark mv /opt/kloudkart/checkpoints/scoreboard \
        /opt/kloudkart/checkpoints/retired_scoreboard_$(date -u +%Y%m%d)
    ```
 
+**If the new version is wrong**, go back to the old one while its checkpoint is kept. [Stop the job](#stop-the-job), put the three constants from step 1 back, move the retired folder back to `checkpoints/scoreboard`, re-point the view with the unchanged `sql/03_cart_conversion.sql`, and [Start the job](#start-the-job). The old query resumes where it stopped and, in its first batch, catches up on every file that landed since the switch-over. Then `reconcile` with no options must end with `Result: everything matches`. The new version's checkpoint folder and table stay as they are until someone decides what went wrong.
+
+The rehearsal of this drill, a change to 5-minute windows on a live feed, is in [evidence/drill2_rehearsal_timeline.txt](evidence/drill2_rehearsal_timeline.txt) and [evidence/drill2_rehearsal_reconcile.txt](evidence/drill2_rehearsal_reconcile.txt). The rebuild took 34 s for the day's 98,027 rows; the alert fired for 50 s meanwhile. The rollback was rehearsed too: the old query caught up on 7 minutes in 22 s, the alert fired for 30 s, and the proof matched ([evidence/drill2_rehearsal_rollback_reconcile.txt](evidence/drill2_rehearsal_rollback_reconcile.txt)).
+
 ## Checkpoints: when deleting one is safe
 
-Delete or move checkpoint folders only with the job stopped, and from inside the container: the files belong to the container's `spark` user, so a delete from your own shell fails part-way.
+Delete or move a query's checkpoint folder only while the job is stopped or no longer runs that query, and from inside the container: the files belong to the container's `spark` user, so a delete from your own shell fails part-way.
 
 | Situation | Safe? | Why |
 |---|---|---|
