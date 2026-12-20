@@ -1,0 +1,25 @@
+Every freshness incident and alert email so far, listed 2026-12-20 (UTC)
+1: Spark container paused 22:43:27-22:45:27 (evidence/freshness_alert_demo.txt)
+2: Drill 1 rehearsal, job killed mid-batch 23:01:05, restarted 23:01:18 (evidence/drill1_rehearsal_inflight.txt)
+3: load test step 5,120 events/s, 23:47:01-23:50:02 (load_test_report.md)
+4: load test step 3,840 events/s, 23:52:59-23:55:59 (load_test_report.md)
+
+== Emails received by Mailpit (GET http://localhost:8025/api/v1/messages)
+2026-12-19T22:44:03 [FIRING] Kloud Kart shopper data is 36 s old (target 30 s)
+2026-12-19T22:46:14 [RESOLVED] Kloud Kart shopper data is fresh again
+2026-12-19T23:01:37 [FIRING] Kloud Kart shopper data is 37 s old (target 30 s)
+2026-12-19T23:02:28 [RESOLVED] Kloud Kart shopper data is fresh again
+2026-12-19T23:47:55 [FIRING] Kloud Kart shopper data is 36 s old (target 30 s)
+2026-12-19T23:53:15 [RESOLVED] Kloud Kart shopper data is fresh again
+2026-12-19T23:54:00 [FIRING] Kloud Kart shopper data is 32 s old (target 30 s)
+2026-12-19T23:58:51 [RESOLVED] Kloud Kart shopper data is fresh again
+
+== freshness_alerts
+ alert_id |           fired_at            |          resolved_at          | stale_seconds | worst_lag_seconds 
+----------+-------------------------------+-------------------------------+---------------+-------------------
+        1 | 2026-12-19 22:44:03.38763+00  | 2026-12-19 22:46:14.595389+00 |           131 |             126.7
+        2 | 2026-12-19 23:01:37.824471+00 | 2026-12-19 23:02:28.247952+00 |            50 |              42.9
+        3 | 2026-12-19 23:47:55.218054+00 | 2026-12-19 23:53:15.63423+00  |           320 |             223.8
+        4 | 2026-12-19 23:54:00.615402+00 | 2026-12-19 23:58:51.425072+00 |           291 |             191.7
+(4 rows)
+
