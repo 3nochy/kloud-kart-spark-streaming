@@ -19,7 +19,7 @@ Every row of the test run is accounted for: counted once, or set aside with a re
 | What you asked for | Status | Evidence |
 |---|---|---|
 | Numbers under 30 seconds old | Met. Half of all files arrive in about 3 seconds, the slowest in under 13, even at three times today's traffic during a flash sale. If the system stops, numbers wait, then catch up about 30 seconds after a restart. | Latency and load test reports |
-| Numbers Finance can trust, nothing counted twice | Met. After a re-sent afternoon, a crash mid-write and a freeze, checking every event against the files found nothing lost or doubled. | Data findings; decisions 2–4 |
+| Numbers Finance can trust, nothing counted twice | Met. After a re-sent afternoon, a crash mid-write, a freeze and a database restart, checking every event against the files found nothing lost or doubled. | Data findings; decisions 2–4 |
 | Survives re-sent, late or out-of-order files | Met, with nobody called. | Data findings |
 | Scoreboard per category, about every minute | Met: every 30 seconds. Events over 30 minutes late skip the scoreboard but count in daily totals. | Decision 4 |
 | Hear from the system when numbers go stale | Met. One email to the on-call person within about 10 seconds, one when it clears, no flood. | Decision 5; runbook |

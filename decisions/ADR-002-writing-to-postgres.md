@@ -22,7 +22,7 @@ Each batch is written by `foreachBatch` through psycopg in **one transaction** (
 2. Then `INSERT … ON CONFLICT DO NOTHING` moves them into `shopper_events` (key `event_key`) and `quarantined_rows` (key `quarantine_key`).
 3. Then the batch's files go into `ingested_files`, last, so `loaded_at` is as close as possible to the commit.
 
-If the connection fails, the whole transaction is retried, up to 3 attempts 5 s apart.
+If the connection fails, the whole transaction is retried, up to 25 attempts 5 s apart: with each failed connection's own wait, at least 2 minutes, longer than the database container takes to restart.
 
 The scoreboard query writes its running totals with `INSERT … ON CONFLICT (window_start, category) DO UPDATE` (ADR-003).
 
@@ -71,4 +71,4 @@ Connection details come from the standard PostgreSQL client variables, which `do
 - **A kill mid-batch:** rehearsed (above), and a hard kill between batches ([evidence/reconcile_after_restart.txt](../evidence/reconcile_after_restart.txt)).
 - **A two-minute freeze of the job:** reconciled afterwards with nothing lost or doubled ([evidence/reconcile_after_pause.txt](../evidence/reconcile_after_pause.txt)).
 - **A re-upload of 240 files:** 0 new events ([evidence/reconcile_after_replay.txt](../evidence/reconcile_after_replay.txt)).
-- **A brief database outage:** covered by the 3-attempt retry, but not tested. An outage longer than about 10 s stops the job, and the freshness alert fires (ADR-005).
+- **A database outage:** the database was stopped for 60 s during a live feed. The job retried each write until it was back, without a restart, and the reconciliation afterwards found nothing lost or doubled ([evidence/database_outage.txt](../evidence/database_outage.txt)). An outage longer than the retries stops the job; the alert service has already emailed by then (ADR-005).

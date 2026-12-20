@@ -1,0 +1,25 @@
+Lost events checkpoint, folder version, 2026-12-20 (UTC). Spark container 2 CPUs, 4096 MiB.
+Job stopped 02:36:51; checkpoints/events moved aside (as if lost); job started 02:36:51.
+Command: docker compose exec spark mv /opt/kloudkart/checkpoints/events <elsewhere>
+The new events query found no checkpoint and read the whole landing folder in its first batch:
+2026-12-20 02:37:44,781 INFO kloudkart.postgres_sink events batch 0: 1420 files, 132464 rows read, 129794 distinct events (0 new), 1705 quarantined (0 new), 23.3 s
+
+Reconciliation afterwards (the per-file records keep their first count: a folder file is read whole):
+Command: python3 reconcile.py --landing /opt/kloudkart/landing --checkpoints /opt/kloudkart/checkpoints
+Reconciled at 2026-12-20 02:38:31 UTC against the tables as they stood at 02:38:26
+Landing folder: 1,420 files, 132,464 rows; expected 129,794 distinct events and 1,705 distinct quarantined lines
+Expected events: 109,445 view, 16,637 cart_add, 3,712 purchase
+
+Raw events and quarantine
+  PASS  shopper_events: 129,794 rows; 0 expected keys missing, 0 keys not in the feed
+        stored: 109,445 view, 16,637 cart_add, 3,712 purchase
+  PASS  quarantined_rows: 1,705 rows; 0 missing, 0 unexpected
+  PASS  ingested_files: 1,420 files; 0 not loaded [], 0 with a different row count
+
+Scoreboard: query scoreboard, table category_scoreboard, 1-minute windows
+  PASS  read every file: 0 file(s) loaded but not read by a finished scoreboard batch 120 s after landing []
+  PASS  never above the raw events: 0 of 1,406 window-category counts exceed the distinct events
+  PASS  equal to the expected counts: 0 window-category counts differ; totals 108,994 views, 16,569 cart_adds, 3,700 purchases
+        left out as later than the watermark: 451 view, 68 cart_add, 12 purchase
+
+Result: everything matches

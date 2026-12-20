@@ -1,0 +1,46 @@
+Database outage during a live feed, 2026-12-20 (UTC). Spark container 2 CPUs, 4096 MiB.
+Feed: python3 event_generator.py --cohort cohort_1 --out <landing> --minutes 4, 02:28:08-02:32:09
+(80 files, 6,349 rows). Job and alert service running the retry and outage-email code of this commit.
+Commands: docker compose stop db (02:29:09); docker compose start db (02:30:09): 60 s down.
+
+Job log (LOG_DIR/shopper_stream.log): every write retried until the database was back; no restart
+02:29:14,655 WARNING kloudkart.postgres_sink events batch 795 failed (attempt 1 of 25); retrying in 5 s
+02:29:23,647 WARNING kloudkart.postgres_sink events batch 795 failed (attempt 2 of 25); retrying in 5 s
+02:29:32,619 WARNING kloudkart.postgres_sink events batch 795 failed (attempt 3 of 25); retrying in 5 s
+02:29:34,772 WARNING kloudkart.postgres_sink scoreboard batch 132 failed (attempt 1 of 25); retrying in 5 s
+02:29:41,613 WARNING kloudkart.postgres_sink events batch 795 failed (attempt 4 of 25); retrying in 5 s
+02:29:43,642 WARNING kloudkart.postgres_sink scoreboard batch 132 failed (attempt 2 of 25); retrying in 5 s
+02:29:50,608 WARNING kloudkart.postgres_sink events batch 795 failed (attempt 5 of 25); retrying in 5 s
+02:29:52,504 WARNING kloudkart.postgres_sink scoreboard batch 132 failed (attempt 3 of 25); retrying in 5 s
+02:29:59,616 WARNING kloudkart.postgres_sink events batch 795 failed (attempt 6 of 25); retrying in 5 s
+02:30:01,367 WARNING kloudkart.postgres_sink scoreboard batch 132 failed (attempt 4 of 25); retrying in 5 s
+02:30:08,611 WARNING kloudkart.postgres_sink events batch 795 failed (attempt 7 of 25); retrying in 5 s
+02:30:10,238 WARNING kloudkart.postgres_sink scoreboard batch 132 failed (attempt 5 of 25); retrying in 5 s
+The job process ran throughout (one shopper_stream.py process before and after).
+
+Emails received in Mailpit (http://localhost:8025), to data-oncall@kloudkart.example:
+02:29:59  [DATABASE UNREACHABLE] Kloud Kart cannot check shopper data freshness
+02:30:23  [FIRING] Kloud Kart shopper data is 68 s old (target 30 s)
+02:30:23  [RESOLVED] Kloud Kart analytics database reachable again
+02:30:54  [RESOLVED] Kloud Kart shopper data is fresh again
+freshness_alerts: incident 8 fired 02:30:24, resolved 02:30:54, worst lag 67.6 s
+
+Reconciliation once the feed had stopped:
+Command: python3 reconcile.py --landing /opt/kloudkart/landing --checkpoints /opt/kloudkart/checkpoints
+Reconciled at 2026-12-20 02:33:06 UTC against the tables as they stood at 02:33:02
+Landing folder: 1,420 files, 132,464 rows; expected 129,794 distinct events and 1,705 distinct quarantined lines
+Expected events: 109,445 view, 16,637 cart_add, 3,712 purchase
+
+Raw events and quarantine
+  PASS  shopper_events: 129,794 rows; 0 expected keys missing, 0 keys not in the feed
+        stored: 109,445 view, 16,637 cart_add, 3,712 purchase
+  PASS  quarantined_rows: 1,705 rows; 0 missing, 0 unexpected
+  PASS  ingested_files: 1,420 files; 0 not loaded [], 0 with a different row count
+
+Scoreboard: query scoreboard, table category_scoreboard, 1-minute windows
+  PASS  read every file: 0 file(s) loaded but not read by a finished scoreboard batch 120 s after landing []
+  PASS  never above the raw events: 0 of 1,406 window-category counts exceed the distinct events
+  PASS  equal to the expected counts: 0 window-category counts differ; totals 108,994 views, 16,569 cart_adds, 3,700 purchases
+        left out as later than the watermark: 451 view, 68 cart_add, 12 purchase
+
+Result: everything matches

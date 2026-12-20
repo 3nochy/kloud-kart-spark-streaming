@@ -1,0 +1,32 @@
+Lost topic checkpoint, queue version (ADR-006), 2026-12-20 (UTC). Spark container 2 CPUs, 4096 MiB;
+Redpanda 1 CPU, 1536 MiB. Topic shopper-events, 3 partitions, end offsets 39375, 38440, 38155
+(115,970 messages, the same as the swap proof in kafka_swap_proof.txt); no consumer group.
+
+Recovery, as in runbook.md, "Checkpoints: when deleting one is safe":
+02:39:17  folder job stopped; checkpoints/topic moved aside (as if lost)
+          in schema topic: DELETE FROM ingested_files (510 rows, 115,970 rows_read);
+          DELETE FROM stream_progress (142 rows)
+02:39:18  docker compose exec -d -e FEED_SOURCE=kafka -e PGOPTIONS="-c search_path=topic" spark \
+              sh -c 'spark-submit /opt/kloudkart/jobs/shopper_stream.py >> <log> 2>&1'
+The new queries start from the earliest message (startingOffsets earliest):
+2026-12-20 02:39:49,298 INFO kloudkart.postgres_sink scoreboard batch 0: 496 minute-category rows updated
+2026-12-20 02:39:59,981 INFO kloudkart.postgres_sink events batch 0: 510 files, 115970 rows read, 59208 distinct events (0 new), 863 quarantined (0 new), 25.6 s
+
+Then: python3 dump_topic.py --bootstrap redpanda:9092 --out /tmp/topic_dump_lost
+Command: python3 reconcile.py --source topic --landing /tmp/topic_dump_lost --checkpoints /opt/kloudkart/checkpoints/topic
+Reconciled at 2026-12-20 02:41:17 UTC against the tables as they stood at 02:41:13
+Landing folder: 510 files, 115,970 rows; expected 59,208 distinct events and 863 distinct quarantined lines
+Expected events: 49,870 view, 7,621 cart_add, 1,717 purchase
+
+Raw events and quarantine
+  PASS  shopper_events: 59,208 rows; 0 expected keys missing, 0 keys not in the feed
+        stored: 49,870 view, 7,621 cart_add, 1,717 purchase
+  PASS  quarantined_rows: 863 rows; 0 missing, 0 unexpected
+  PASS  ingested_files: 510 files; 0 not loaded [], 0 with a different row count
+
+Scoreboard: query scoreboard, table category_scoreboard, 1-minute windows
+  PASS  never above the raw events: 0 of 804 window-category counts exceed the distinct events
+  PASS  equal to the expected counts: 0 window-category counts differ; totals 49,870 views, 7,621 cart_adds, 1,717 purchases
+        left out as later than the watermark: 0 view, 0 cart_add, 0 purchase
+
+Result: everything matches

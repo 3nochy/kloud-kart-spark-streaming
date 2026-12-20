@@ -22,6 +22,8 @@ A small service, `freshness-alert` ([jobs/freshness_alert.py](../jobs/freshness_
 
 When the lag passes **30 seconds** it emails `[FIRING]` to the data on-call address (`ALERT_EMAIL_TO`, `data-oncall@kloudkart.example`). While the lag stays high it sends **one reminder every 30 minutes**, not one per check. It sends `[RESOLVED]` after **3 healthy checks in a row** (30 s). Incidents are stored in `freshness_alerts`, which allows only one open incident at a time, so a restart of the service carries on where it left off.
 
+The checks need the database. If it does not answer for more than 30 seconds, the service emails `[DATABASE UNREACHABLE]` once, and an all-clear when it answers again; the usual `[FIRING]` and `[RESOLVED]` emails then follow from the delay the outage caused.
+
 **Who acts, and first:** the data on-call person. The email itself lists the first steps from [runbook.md](../runbook.md), "The freshness alert fired":
 1. Check whether the job is running.
 2. If not, start it; the checkpoints make a restart safe.
@@ -77,5 +79,6 @@ When the lag passes **30 seconds** it emails `[FIRING]` to the data on-call addr
 | Job killed mid-batch and restarted (Drill 1 rehearsal) | 1 FIRING at 23:01:37, 1 RESOLVED at 23:02:28; worst lag 43 s | [evidence/freshness_alert_incidents.txt](../evidence/freshness_alert_incidents.txt) |
 | Load test overload at 5,120 events/s, stale for 320 s | 1 FIRING, 1 RESOLVED | [evidence/freshness_alert_incidents.txt](../evidence/freshness_alert_incidents.txt) |
 | Load test overload at 3,840 events/s, stale for 291 s | 1 FIRING, 1 RESOLVED | [evidence/freshness_alert_incidents.txt](../evidence/freshness_alert_incidents.txt) |
+| Database stopped for 60 s during a live feed | 1 DATABASE UNREACHABLE at 02:29:59, then 1 FIRING and 2 RESOLVED; worst lag 68 s | [evidence/database_outage.txt](../evidence/database_outage.txt) |
 
-Not shown on a real run: a reminder email, because no incident lasted 30 minutes. Firing, the reminder, holding and resolving are covered by unit tests in [jobs/tests/test_freshness_alert.py](../jobs/tests/test_freshness_alert.py).
+The 30-minute reminder is proven by the unit tests in [jobs/tests/test_freshness_alert.py](../jobs/tests/test_freshness_alert.py), with firing, holding, resolving and the database-outage rule, because no real incident lasted 30 minutes.

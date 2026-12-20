@@ -25,6 +25,8 @@ Keep the folder feed through the trial, and do not swap until a business need ap
 
 ### What changed in the code, and what did not
 
+Line counts are those of the swap's own commit, `ba8bc66`.
+
 | Changed | Why |
 |---|---|
 | [jobs/feed_rules.py](../jobs/feed_rules.py): `read_topic_lines`, 29 lines added | Reads the topic and gives the same three columns as the folder reader: the row text, a batch name taken from the `batch_file` header, and a landing time taken from the broker's timestamp |
@@ -32,7 +34,9 @@ Keep the folder feed through the trial, and do not swap until a business need ap
 | [jobs/postgres_sink.py](../jobs/postgres_sink.py): 12 lines added, 4 changed | `ingested_files` takes one row per batch name with its earliest time. A later micro-batch adds its rows to a name already recorded, and a replay of the same micro-batch adds nothing. On the topic a batch's messages carry their own times, and a re-sent batch keeps its name. |
 | [spark/Dockerfile](../spark/Dockerfile): `kafka-python` added | The generator publishes with it, and `dump_topic.py` reads the topic with it, inside the container |
 
-**Unchanged:** every row check, the event key, the raw and scoreboard writes, the late-data watermark, the scoreboard, all SQL, and the 31 tests, which still pass.
+**Unchanged:** every row check, the event key, the raw and scoreboard writes, the late-data watermark, the scoreboard, all SQL, and the 31 tests that existed then, which still pass.
+
+**Corrected after the lost-checkpoint test:** the per-file rule above applied to the folder too, where a file is always read whole. After a lost checkpoint, batches are numbered from 0 again, so every file would have been counted twice in `ingested_files`; raw events and the scoreboard were never affected. The rule is now the topic's alone (`TOPIC_FILE_RECORD` in [jobs/postgres_sink.py](../jobs/postgres_sink.py)); a folder file's record never changes once written (`FOLDER_FILE_RECORD`). [jobs/tests/test_file_records.py](../jobs/tests/test_file_records.py) checks both, and both lost-checkpoint runs below reconciled exactly.
 
 The folder job's behaviour is unchanged too: re-sent files arrive under new names, so the new update path never triggers there. The folder reconciliation matched exactly over the 900 files loaded before the change ([evidence/reconcile_folder_before_swap.txt](../evidence/reconcile_folder_before_swap.txt)). It also matched after a 2-minute feed of 40 files through the changed code (940 files, [evidence/reconcile_folder_after_swap.txt](../evidence/reconcile_folder_after_swap.txt)).
 
@@ -41,8 +45,8 @@ The folder job's behaviour is unchanged too: re-sent files arrive under new name
 The job's position is recorded **only in Spark's checkpoint**: each micro-batch's entry in `checkpoints/topic/<query>/offsets` lists the offset it read up to, per partition. Spark's Kafka source commits nothing to the broker; while the job ran, `rpk group list` showed no consumer group at all. That matters in four ways:
 
 - **On restart,** the job resumes from its checkpoint offsets exactly, as it does with files: nothing is read twice or skipped.
-- **If the checkpoint is lost,** the job starts again from the earliest message the broker still holds (`startingOffsets` = `earliest`). Raw events stay duplicate-safe because of their keys, but the scoreboard can only be rebuilt from messages still kept (see retention).
-- **Lag monitoring changes:** tools that measure lag from consumer-group offsets cannot see this job. The freshness alert, which watches the landing folder, would have to compare the topic's latest offsets with the checkpoint's instead. That is the one part of the system not yet ported.
+- **If the checkpoint is lost,** the job starts again from the earliest message the broker still holds (`startingOffsets` = `earliest`). Raw events stay duplicate-safe because of their keys, and the scoreboard is rebuilt from the messages still kept (see retention). Its batches are numbered from 0 again, so the topic's per-file and per-batch records must be cleared before the restart ([runbook.md](../runbook.md), "Checkpoints: when deleting one is safe"). Tested: all 115,970 messages were read again in one 26-second batch, with 0 new events, and the reconciliation matched exactly ([evidence/lost_checkpoint_topic.txt](../evidence/lost_checkpoint_topic.txt)). The rebuilt scoreboard also counts the very late events the live one had left out (49,870 views against 49,679), because its first batch has no watermark yet.
+- **Lag monitoring changes:** tools that measure lag from consumer-group offsets cannot see this job. The freshness alert, which watches the landing folder, would have to compare the topic's latest offsets with the checkpoint's instead. Porting that check, about a day's work, is part of making the swap, and the queue version must not go live without it.
 - **A stopped job does not hold messages:** if it stays down past retention, the checkpoint's offsets point at deleted messages. Spark's default (`failOnDataLoss` = true) then stops the query rather than skip silently; that default is kept.
 
 ### Partitions: ordering and scaling
@@ -86,7 +90,7 @@ A swap must either raise retention to cover the longest rebuild or audit Kloud K
   - **A cheap later swap:** about 70 lines of job code, every guarantee re-proven, and the folder path unchanged.
   - **The re-upload risk answered for the topic too:** a re-sent afternoon onto the topic added 0 events and left the scoreboard's fingerprint unchanged.
 - **What this costs:**
-  - **A second path to keep working:** `FEED_SOURCE=kafka` has no automated test against a broker. It is covered only by this run and its reconciliation.
+  - **A second path to keep working:** `FEED_SOURCE=kafka` has no automated test against a broker. It is covered by real runs, each reconciled: this proof, a lost checkpoint and a broker restart.
   - **The broker itself, if it ever runs:** 225.8 MiB of memory, and about 7% of one CPU idle after the run.
 - **What it costs the client if I am wrong:** if the web team moves to a queue sooner than expected, the job is ready but the alert is not. Freshness would go unwatched until the alert's lag check is ported, which is about a day's work.
 - **What would make me revisit this:**
@@ -99,4 +103,7 @@ A swap must either raise retention to cover the longest rebuild or audit Kloud K
 
 - **A whole re-sent afternoon onto the topic, twice:** 0 new events, and the scoreboard unchanged. The scoreboard's watermark during the second replay was 00:48:53 and the replayed events were from 00:56 to 01:18, so it was the de-duplication step, not the late-data cut-off, that stopped them.
 - **A job that reads from the earliest message after a fresh start:** reconciled exactly, including the late events it left out.
-- **Not tested:** a lost checkpoint, a job down past retention, a broker restart, and more than one partition per CPU.
+- **A lost checkpoint:** all 115,970 messages read again from the earliest, 0 new events, reconciled exactly ([evidence/lost_checkpoint_topic.txt](../evidence/lost_checkpoint_topic.txt)).
+- **A broker restart during a live feed:** the job carried on without a restart, and all 4,668 messages published around the restart were loaded and reconciled exactly ([evidence/broker_restart_topic.txt](../evidence/broker_restart_topic.txt)).
+- **A job down past retention:** by design it stops rather than skip (`failOnDataLoss`, above). Not forced here, because shortening the retention would delete the messages every proof above is checked against.
+- **More than one partition per CPU:** no gain to measure on 2 CPUs; the load test showed the limit is processing, not reading.

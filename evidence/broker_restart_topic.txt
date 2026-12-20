@@ -1,0 +1,28 @@
+Broker restart during a live feed, queue version (ADR-006), 2026-12-20 (UTC).
+Spark container 2 CPUs, 4096 MiB; Redpanda 1 CPU, 1536 MiB; topic shopper-events, 3 partitions.
+02:42:12  topic job started from its checkpoint (FEED_SOURCE=kafka, PGOPTIONS="-c search_path=topic")
+02:42:56  feed: python3 event_generator.py --cohort cohort_1 --sink kafka --bootstrap redpanda:9092
+          --minutes 3 (inside the spark container); ended 02:45:59: 59 batches, 4,668 messages
+02:43:56  docker compose restart redpanda; broker back 02:43:57
+Job log: two "Connection to node 0 could not be established" warnings at 02:43:57, then the
+queries carried on; one shopper_stream.py process throughout, no restart.
+Topic before the feed: 115,970 messages; after: 120,638 (+4,668, every message written).
+
+Then: python3 dump_topic.py --bootstrap redpanda:9092 --out /tmp/topic_dump_restart
+Command: python3 reconcile.py --source topic --landing /tmp/topic_dump_restart --checkpoints /opt/kloudkart/checkpoints/topic
+Reconciled at 2026-12-20 02:47:38 UTC against the tables as they stood at 02:47:34
+Landing folder: 569 files, 120,638 rows; expected 63,786 distinct events and 917 distinct quarantined lines
+Expected events: 53,764 view, 8,181 cart_add, 1,841 purchase
+
+Raw events and quarantine
+  PASS  shopper_events: 63,786 rows; 0 expected keys missing, 0 keys not in the feed
+        stored: 53,764 view, 8,181 cart_add, 1,841 purchase
+  PASS  quarantined_rows: 917 rows; 0 missing, 0 unexpected
+  PASS  ingested_files: 569 files; 0 not loaded [], 0 with a different row count
+
+Scoreboard: query scoreboard, table category_scoreboard, 1-minute windows
+  PASS  never above the raw events: 0 of 937 window-category counts exceed the distinct events
+  PASS  equal to the expected counts: 0 window-category counts differ; totals 53,744 views, 8,179 cart_adds, 1,841 purchases
+        left out as later than the watermark: 20 view, 2 cart_add, 0 purchase
+
+Result: everything matches

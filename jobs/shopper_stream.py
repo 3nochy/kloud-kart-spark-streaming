@@ -32,7 +32,8 @@ from pyspark.sql.streaming import StreamingQueryListener
 
 from feed_rules import accepted_events, clean_feed, read_feed_lines, read_topic_lines
 from postgres_sink import (
-    load_catalog, record_progress, write_event_batch, write_scoreboard_batch,
+    FOLDER_FILE_RECORD, TOPIC_FILE_RECORD, load_catalog, record_progress, write_event_batch,
+    write_scoreboard_batch,
 )
 
 LOG = logging.getLogger("kloudkart.shopper_stream")
@@ -135,14 +136,16 @@ def main() -> None:
         reading = os.environ.get("KAFKA_TOPIC", DEFAULT_TOPIC)
         lines = read_topic_lines(spark, os.environ["KAFKA_BOOTSTRAP"], reading)
         checkpoints = checkpoints / TOPIC_CHECKPOINT_FOLDER
+        file_record = TOPIC_FILE_RECORD
     else:
         reading = os.environ["LANDING_DIR"]
         lines = read_feed_lines(spark, reading)
+        file_record = FOLDER_FILE_RECORD
     cleaned = clean_feed(lines, catalog)
 
     events = (
         cleaned.writeStream.queryName("events")
-        .foreachBatch(write_event_batch)
+        .foreachBatch(partial(write_event_batch, file_record=file_record))
         .option("checkpointLocation", str(checkpoints / "events"))
         .trigger(processingTime=EVENTS_TRIGGER)
         .start()

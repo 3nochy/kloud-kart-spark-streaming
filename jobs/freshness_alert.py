@@ -15,6 +15,10 @@ check, so a long flash-sale slowdown is one alert, not a flood. It sends one
 RESOLVED email once HEALTHY_CHECKS_TO_RESOLVE checks in a row are under target.
 Incidents are kept in freshness_alerts, so a restart of this service carries on
 where it left off.
+
+The checks need the database. If it stays unreachable for longer than the target,
+one DATABASE UNREACHABLE email goes out, and one more when it is reachable again;
+the usual FIRING and RESOLVED emails then follow from the delay it caused.
 """
 
 import logging
@@ -128,6 +132,11 @@ def next_action(stale, incident, now, healthy_streak):
     return "resolve", 0
 
 
+def database_outage_due(failing_since, now):
+    """True once the database has been unreachable for longer than the freshness target."""
+    return now - failing_since > timedelta(seconds=FRESHNESS_TARGET_SECONDS)
+
+
 def check_once(connection, landing, since, healthy_streak, heartbeat):
     """One check: update the open incident and send what is due. Returns the new streak."""
     lag, detail = measure_lag(connection, landing, since)
@@ -170,6 +179,21 @@ def check_once(connection, landing, since, healthy_streak, heartbeat):
     return streak
 
 
+def notify_outage(failing_since, now):
+    """Send DATABASE UNREACHABLE; True if it went out, so it is sent once per outage."""
+    try:
+        send_email("[DATABASE UNREACHABLE] Kloud Kart cannot check shopper data freshness",
+                   f"The analytics database has not answered since "
+                   f"{failing_since:%H:%M:%S} UTC ({(now - failing_since).total_seconds():.0f}"
+                   f" s). The job retries its writes for at least 2 minutes, then stops.\n"
+                   f"Check it: docker compose ps db; docker compose logs --tail 50 db\n\n"
+                   f"{FIRST_STEPS}\n")
+        return True
+    except OSError:
+        LOG.exception("could not send the database-unreachable email")
+        return False
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     landing = Path(os.environ["LANDING_DIR"])
@@ -177,6 +201,7 @@ def main():
              landing, CHECK_INTERVAL_SECONDS, FRESHNESS_TARGET_SECONDS,
              os.environ["ALERT_EMAIL_TO"], os.environ["SMTP_HOST"])
     since, healthy_streak, checks = datetime.now(timezone.utc), 0, 0
+    failing_since, outage_notified = None, False
     while True:
         started = datetime.now(timezone.utc)
         try:
@@ -184,9 +209,20 @@ def main():
                 healthy_streak = check_once(connection, landing, since, healthy_streak,
                                             heartbeat=checks % HEARTBEAT_CHECKS == 0)
             since = started
+            if outage_notified:
+                send_email("[RESOLVED] Kloud Kart analytics database reachable again",
+                           f"Reachable again at {started:%Y-%m-%d %H:%M:%S} UTC after "
+                           f"{(started - failing_since).total_seconds():.0f} s.\n")
+            failing_since, outage_notified = None, False
+        except psycopg.OperationalError:
+            # The database is down or unreachable, so freshness cannot be measured.
+            # The same window is checked again next time, so nothing is skipped.
+            LOG.exception("cannot reach the database; retrying in %d s", CHECK_INTERVAL_SECONDS)
+            failing_since = failing_since or started
+            if not outage_notified and database_outage_due(failing_since, started):
+                outage_notified = notify_outage(failing_since, started)
         except (psycopg.Error, OSError):
-            # A database or mail outage must not stop the watcher; the same
-            # window is checked again next time, so nothing is skipped.
+            # A query or mail failure must not stop the watcher either.
             LOG.exception("check failed; retrying in %d s", CHECK_INTERVAL_SECONDS)
         checks += 1
         time.sleep(CHECK_INTERVAL_SECONDS)

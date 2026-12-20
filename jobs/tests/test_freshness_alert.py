@@ -49,6 +49,16 @@ class NextActionTest(unittest.TestCase):
         self.assertEqual(alert.next_action(False, open_incident(1), NOW, streak), ("wait", 1))
 
 
+class DatabaseOutageTest(unittest.TestCase):
+    def test_an_outage_within_the_target_sends_nothing(self):
+        failing_since = NOW - timedelta(seconds=alert.FRESHNESS_TARGET_SECONDS)
+        self.assertFalse(alert.database_outage_due(failing_since, NOW))
+
+    def test_an_outage_past_the_target_is_reported(self):
+        failing_since = NOW - timedelta(seconds=alert.FRESHNESS_TARGET_SECONDS + 1)
+        self.assertTrue(alert.database_outage_due(failing_since, NOW))
+
+
 class WaitingFilesTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()

@@ -24,13 +24,31 @@ LOG = logging.getLogger("kloudkart.postgres_sink")
 
 # A database restart or a dropped connection should not stop the job: the
 # transaction is retried whole, which is safe because every write is idempotent.
-WRITE_ATTEMPTS = 3
+# 25 attempts, 5 s apart plus each failed connection's own wait, keep trying for
+# at least 2 minutes: longer than a database container takes to restart
+# (evidence/database_outage.txt). The freshness alert emails meanwhile.
+WRITE_ATTEMPTS = 25
 RETRY_BACKOFF_SECONDS = 5
 # Timestamps leave Spark as ISO text with their offset, so PostgreSQL reads them
 # as UTC whatever time zone the driver's Python process runs in.
 ISO_TIMESTAMP = "yyyy-MM-dd'T'HH:mm:ss.SSSXXX"
 TIMESTAMP_COLUMNS = {"event_time", "file_landed_at", "window_start", "window_end"}
 SCOREBOARD_COLUMNS = ["window_start", "window_end", "category", "views", "cart_adds", "purchases"]
+# One record per landed file. A folder file is always read whole in one batch, so
+# reading it again, after a replay or a lost checkpoint, changes nothing.
+FOLDER_FILE_RECORD = (
+    "INSERT INTO ingested_files (source_file, file_landed_at, rows_read, batch_id) "
+    "VALUES (%s, %s, %s, %s) ON CONFLICT (source_file) DO NOTHING")
+# A topic batch whose messages straddle two micro-batches arrives in parts: a later
+# batch adds its part's rows, while a replay of the same batch changes nothing. A
+# lost topic checkpoint numbers batches from 0 again, so its recovery clears these
+# records first (runbook.md, "Checkpoints: when deleting one is safe").
+TOPIC_FILE_RECORD = (
+    "INSERT INTO ingested_files (source_file, file_landed_at, rows_read, batch_id) "
+    "VALUES (%s, %s, %s, %s) ON CONFLICT (source_file) DO UPDATE SET "
+    "rows_read = ingested_files.rows_read + excluded.rows_read, "
+    "batch_id = excluded.batch_id "
+    "WHERE ingested_files.batch_id <> excluded.batch_id")
 
 
 def load_catalog() -> list[tuple[str, str]]:
@@ -66,8 +84,11 @@ def with_retries(write, description: str) -> None:
             time.sleep(RETRY_BACKOFF_SECONDS)
 
 
-def write_event_batch(cleaned: DataFrame, batch_id: int) -> None:
-    """Store a batch's new events, its quarantined rows and one record per file."""
+def write_event_batch(cleaned: DataFrame, batch_id: int, file_record: str) -> None:
+    """Store a batch's new events, its quarantined rows and one record per file.
+
+    file_record is FOLDER_FILE_RECORD or TOPIC_FILE_RECORD, for where the feed comes from.
+    """
     started = time.monotonic()
     cleaned.persist()
     try:
@@ -105,16 +126,8 @@ def write_event_batch(cleaned: DataFrame, batch_id: int) -> None:
                            "ON CONFLICT (quarantine_key) DO NOTHING")
             counts["new_rejects"] = cursor.rowcount
             # Last, so each file's loaded_at is as close as possible to the commit
-            # that makes its rows visible. A topic batch whose messages straddle two
-            # micro-batches arrives in parts: a later batch adds its part's rows, while
-            # a replay of the same batch changes nothing.
-            cursor.executemany(
-                "INSERT INTO ingested_files (source_file, file_landed_at, rows_read, batch_id) "
-                "VALUES (%s, %s, %s, %s) ON CONFLICT (source_file) DO UPDATE SET "
-                "rows_read = ingested_files.rows_read + excluded.rows_read, "
-                "batch_id = excluded.batch_id "
-                "WHERE ingested_files.batch_id <> excluded.batch_id",
-                [(*row, batch_id) for row in files])
+            # that makes its rows visible.
+            cursor.executemany(file_record, [(*row, batch_id) for row in files])
 
     with_retries(write, f"events batch {batch_id}")
     LOG.info("events batch %d: %d files, %d rows read, %d distinct events (%d new), "
@@ -146,12 +159,18 @@ def write_scoreboard_batch(counts: DataFrame, batch_id: int, table: str) -> None
 
 def record_progress(query_name: str, batch_id: int, started_at: str, watermark: str | None,
                     input_rows: int, duration_ms: int) -> None:
-    """Keep one row per batch; a batch replayed after a crash overwrites its first report."""
-    with psycopg.connect() as connection:
-        connection.execute(
-            "INSERT INTO stream_progress (query_name, batch_id, batch_started_at, watermark, "
-            "input_rows, duration_ms) VALUES (%s, %s, %s, %s, %s, %s) "
-            "ON CONFLICT (query_name, batch_id) DO UPDATE SET "
-            "batch_started_at = EXCLUDED.batch_started_at, watermark = EXCLUDED.watermark, "
-            "input_rows = EXCLUDED.input_rows, duration_ms = EXCLUDED.duration_ms",
-            (query_name, batch_id, started_at, watermark, input_rows, duration_ms))
+    """Keep one row per batch; a batch replayed after a crash overwrites its first report.
+
+    Retried like the batch writes: reconcile.py reads these records to know which
+    scoreboard batches finished, so one lost in an outage would fail the proof.
+    """
+    def write():
+        with psycopg.connect() as connection:
+            connection.execute(
+                "INSERT INTO stream_progress (query_name, batch_id, batch_started_at, "
+                "watermark, input_rows, duration_ms) VALUES (%s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (query_name, batch_id) DO UPDATE SET "
+                "batch_started_at = EXCLUDED.batch_started_at, watermark = EXCLUDED.watermark, "
+                "input_rows = EXCLUDED.input_rows, duration_ms = EXCLUDED.duration_ms",
+                (query_name, batch_id, started_at, watermark, input_rows, duration_ms))
+    with_retries(write, f"progress record of {query_name} batch {batch_id}")
