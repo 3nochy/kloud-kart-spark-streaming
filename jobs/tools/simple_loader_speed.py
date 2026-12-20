@@ -1,6 +1,6 @@
 """How fast a plain one-process loader, with no Spark, could do the job's work.
 
-The simpler design weighed in docs/adr/0001-is-spark-justified.md: one Python process
+The simpler design weighed in decisions/ADR-001-is-spark-justified.md: one Python process
 that polls the landing folder, applies the same rules, writes new events to Postgres with
 the same ON CONFLICT key, and leaves the scoreboard to a SQL query over shopper_events.
 This times its three parts on real feed files, single-threaded, so it uses one CPU:

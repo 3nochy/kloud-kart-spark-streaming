@@ -1,0 +1,88 @@
+# Load test report
+
+## Target
+
+Each step must keep every file queryable within **30 seconds** of landing. The test measures what the normal feed delivers, then raises the rate in steps: well past today's volume, past tripling, and past tripling with a flash sale on top. It stops when freshness breaks or the generator cannot keep up.
+
+**Result:** the job holds 30 s up to **2,560 events/s**, about 100× today's 26 events/s and 13× a tripled flash sale. It breaks at **3,840 events/s**. The generator was not the limit: it achieved the rate asked at every step.
+
+## Method
+
+- **Hardware / container spec:**
+
+  | Part | CPU and memory |
+  |---|---|
+  | Spark container | 2 CPUs, 4096 MiB (Docker limits), driver memory 2 GB, Spark 4.1.3 in local mode |
+  | PostgreSQL container | PostgreSQL 16, no CPU or memory limit, `shared_buffers=256MB` |
+  | Host | Intel Core i7-10510U, 8 logical CPUs, 15.5 GiB; WSL2, Docker 29.10.1. The generator runs here, beside the containers |
+
+  CPU figures are Docker's: 100% is one full CPU, so Spark's ceiling is 200%. They are averages and peaks of samples taken about every 2 seconds while each step ran and drained.
+
+- **What was timed, from which event to which event:** for each file, from landing (its modification time) to queryable (`loaded_at` in `ingested_files`, written in the transaction that commits its rows), as in [latency_report.md](latency_report.md).
+  - **Achieved rate:** the rows the generator reported writing, divided by how long it ran.
+  - **Drain:** the time from the generator stopping until every landed file was loaded, checked every 5 s.
+- **Runs, warm or cold, and which figure is reported:**
+  - **Runs:** one 3-minute run per step, against the job already running (warm), with each step starting only once the previous one had drained.
+  - **Figures:** each covers every file that landed during the step. Medians and p95s are actual file times (`percentile_disc`).
+  - **Order:** [jobs/tools/load_test.py](jobs/tools/load_test.py) ran the steps in order from 2026-12-19 23:22 UTC and stopped after the first one with a file over 30 s (5,120). The 3,840 step ran separately afterwards, to narrow down the break.
+- **How to reproduce:** with the job running (see [runbook.md](runbook.md)):
+
+  ```bash
+  python3 jobs/tools/load_test.py --landing "$LANDING_DIR" \
+      --steps normal flash 80 160 320 640 1280 2560 5120 10240 --minutes 3 \
+      --out evidence/load_test.csv
+  python3 jobs/tools/load_test.py --landing "$LANDING_DIR" --steps 3840 --minutes 3 \
+      --out evidence/load_test_3840.csv
+  ```
+
+  `LANDING_DIR` is the host folder set in `.env`: export it, or type the path. `normal` and `flash` run the generator at its own pacing; a number is passed to `--rate`.
+
+## Results
+
+Every generated row was loaded at every step. Raw figures: [evidence/load_test.csv](evidence/load_test.csv) and [evidence/load_test_3840.csv](evidence/load_test_3840.csv), with the printed runs in [evidence/load_test_run.txt](evidence/load_test_run.txt) and [evidence/load_test_3840_run.txt](evidence/load_test_3840_run.txt).
+
+| Scenario | Runs | Median | p95 | Worst | Target met? |
+|---|---|---|---|---|---|
+| Normal feed: achieved 26.2 events/s | 1 | 3.1 s | 5.5 s | 5.7 s | Yes |
+| Flash sale: achieved 63.8 events/s | 1 | 3.3 s | 5.6 s | 5.8 s | Yes |
+| Asked 80 (3× today): achieved 79.9 | 1 | 3.5 s | 5.6 s | 6.6 s | Yes |
+| Asked 160 (3× today plus a flash sale): achieved 159.9 | 1 | 3.4 s | 5.8 s | 8.1 s | Yes |
+| Asked 320: achieved 319.8 | 1 | 3.6 s | 6.3 s | 8.5 s | Yes |
+| Asked 640: achieved 639.6 | 1 | 4.2 s | 7.5 s | 9.6 s | Yes |
+| Asked 1,280: achieved 1,279.1 | 1 | 4.7 s | 9.5 s | 11.7 s | Yes |
+| Asked 2,560: achieved 2,557.7 | 1 | 11.4 s | 20.8 s | 24.3 s | Yes |
+| Asked 3,840: achieved 3,832.6 | 1 | 144.4 s | 184.8 s | 191.7 s | No: 7,154 of 8,545 files over 30 s |
+| Asked 5,120: achieved 5,108.2 | 1 | 174.2 s | 214.9 s | 223.8 s | No: 10,338 of 11,381 files over 30 s |
+
+Resources and batches at each step:
+
+| Step | Files | Rows | Drain | Events batches: median / max | Largest batch | Spark CPU avg / peak | Spark memory peak | PostgreSQL CPU avg / peak |
+|---|---:|---:|---:|---|---:|---|---:|---|
+| normal | 60 | 4,718 | 6 s | 0.7 s / 2.2 s | 224 rows | 38% / 196% | 2,175 MiB | 2% / 10% |
+| flash | 60 | 11,527 | 6 s | 0.7 s / 1.7 s | 488 | 34% / 196% | 2,194 MiB | 3% / 44% |
+| 80 | 186 | 14,448 | 6 s | 0.8 s / 2.2 s | 492 | 36% / 173% | 2,612 MiB | 3% / 15% |
+| 160 | 365 | 28,817 | 6 s | 0.7 s / 3.4 s | 862 | 36% / 194% | 2,727 MiB | 4% / 46% |
+| 320 | 725 | 57,633 | 6 s | 0.8 s / 3.7 s | 1,696 | 37% / 196% | 2,415 MiB | 4% / 14% |
+| 640 | 1,431 | 115,263 | 6 s | 1.3 s / 4.7 s | 3,309 | 60% / 198% | 2,526 MiB | 5% / 56% |
+| 1,280 | 2,849 | 230,459 | 6 s | 1.7 s / 6.7 s | 8,697 | 85% / 201% | 2,662 MiB | 6% / 56% |
+| 2,560 | 5,696 | 460,856 | 6 s | 4.9 s / 15.2 s | 39,410 | 155% / 201% | 2,863 MiB | 15% / 79% |
+| 3,840 | 8,545 | 691,228 | 131 s | 6.4 s / 127.4 s | 251,484 | 181% / 229% | 3,269 MiB | 12% / 119% |
+| 5,120 | 11,381 | 921,601 | 164 s | 26.5 s / 147.5 s | 397,693 | 179% / 202% | 3,406 MiB | 14% / 127% |
+
+What the steps show:
+
+- **Today and growth:** the normal feed delivers 26.2 events/s. The generator's flash-sale mode delivers 63.8, which is 2.4× normal; the brief says a flash sale doubles traffic. So a tripled flash sale is 160 events/s by the brief, or 191 by the generator. Both held at a median of about 3.5 s, and Spark averaged about a third of one CPU.
+- **Where the time goes:** up to 1,280 events/s the median barely moves, because most of it is the wait for the next 5-second trigger. The batches themselves grow from 0.7 s to 1.7 s at the median.
+- **Why 3,840 broke:** at that rate the events query alone just kept up, with 5 s batches of about 19,000 rows. Each scoreboard batch (116,000 rows, 25 s) shared the same 2 CPUs, and the events batch running beside it took 26 s. Every late batch made the next one bigger, so the backlog never recovered while the feed ran; batches reached 251,484 rows and 127 s. Batch timings are in `stream_progress`, and the job log shows `Current batch is falling behind`.
+- **The generator's ceiling:** on its own, writing into a scratch folder rather than the landing folder, it achieved 39,995 events/s against 40,000 asked: 599,961 rows in 15.0 s, using 80% of one host CPU ([evidence/generator_ceiling.txt](evidence/generator_ceiling.txt)). So the job broke well before the generator did.
+
+## Before / after
+
+None: these figures are the baseline for any capacity change. The two changes that would move the breaking point are giving the scoreboard its own CPUs, or computing it in SQL. They are weighed in [decisions/ADR-001-is-spark-justified.md](decisions/ADR-001-is-spark-justified.md), not built.
+
+## Caveats
+
+- **One run per step.** The breaking point lies between 2,560 and 3,840 events/s; the steps between were not run.
+- **The folder grew during the test.** Spark lists the whole landing folder on every trigger. Just after the 5,120 step, that listing took 2.1 s with 24,311 files in the folder; during the 3,840 step, which ran last, it took up to 3.1 s with 32,856. Later steps therefore carried more listing cost than earlier ones, and 3,840 the most. The normal feed adds about 28,800 files a day, so a long-running job meets the same cost without any rise in traffic.
+- **The generator shared the host.** It ran on the same 8 host CPUs as the containers; Spark was held to its 2 CPUs.
+- **Reconciliation.** The row counts per step match exactly, but I did not run the full key-by-key reconciliation over the test's 2.6 million rows: it would have needed more memory than the container had free beside the running job. After the test, the landing files were moved to an archive folder and the tables emptied, to start the drills clean.

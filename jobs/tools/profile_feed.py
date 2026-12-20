@@ -27,7 +27,7 @@ FEED_COLUMNS = [
 FILE_NAME = re.compile(r"events_(\d{6})_(\d{8}T\d{6})\.csv")
 
 # Every spelling seen in the feed, mapped to the three events Nana counts.
-# checkout is a purchase: see data_findings.md, "checkout is a purchase".
+# checkout is a purchase: see data_findings.md, F-01.
 EVENT_TYPES = {
     "view": "view", "product_view": "view", "page_view": "view",
     "add_to_cart": "cart_add", "cart_add": "cart_add", "addtocart": "cart_add",

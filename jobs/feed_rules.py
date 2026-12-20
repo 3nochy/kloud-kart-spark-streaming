@@ -22,7 +22,7 @@ HEADER_PREFIX = "event_id,"
 # complete; matching only finished names means a half-written file is never read.
 FEED_FILE_GLOB = "events_*.csv"
 
-# Every spelling seen in the feed (data_findings.md, finding 1). checkout is a purchase.
+# Every spelling seen in the feed (data_findings.md, F-01). checkout is a purchase.
 EVENT_TYPES = {
     "view": "view", "product_view": "view", "page_view": "view",
     "add_to_cart": "cart_add", "cart_add": "cart_add", "addtocart": "cart_add",
@@ -69,7 +69,7 @@ def field_count(line: Column) -> Column:
 
 
 def parse_event_time(value: Column) -> Column:
-    """Read the four formats the feed uses (finding 3) as UTC; anything else is null."""
+    """Read the four formats the feed uses (F-04) as UTC; anything else is null."""
     return (
         F.when(value.rlike(r"^\d{13}$"), F.timestamp_millis(value.cast("bigint")))
         .when(value.rlike(r"^\d{4}-\d{2}-\d{2}T"),
@@ -81,7 +81,7 @@ def parse_event_time(value: Column) -> Column:
 
 
 def unit_price_ghs(price: Column, currency: Column) -> Column:
-    """Price in cedis; pesewa prices are divided by 100 (finding 2), anything else is null."""
+    """Price in cedis; pesewa prices are divided by 100 (F-03), anything else is null."""
     cedis = F.when(
         (currency == "GHS") & price.rlike(r"^\d+\.\d{2}$"), price.try_cast("decimal(12,2)"))
     pesewas = F.when(
@@ -108,7 +108,7 @@ def event_key() -> Column:
     """SHA-256 of the event's ID and cleaned content.
 
     An identical copy, or the same row in a re-uploaded file, gets the same key;
-    two different events that share an event_id do not (finding 4). Formatting
+    two different events that share an event_id do not (F-05). Formatting
     is cleaned first, so a copy sent with a different time format still matches.
     """
     parts = [
@@ -139,11 +139,11 @@ def clean_feed(lines: DataFrame, catalog: DataFrame) -> DataFrame:
             F.col("raw.quantity").try_cast("int").alias("quantity"),
             unit_price_ghs(F.col("raw.unit_price"), F.col("raw.currency")).alias("unit_price_ghs"),
             "raw.device",
-            # "Takoradi, Greater Accra" carries a wrong region; keep the city (finding 12).
+            # "Takoradi, Greater Accra" carries a wrong region; keep the city (F-13).
             F.trim(F.split("raw.city", ",")[0]).alias("city"),
         )
     )
-    # The product decides the category (finding 11); an unknown product finds no match.
+    # The product decides the category (F-12); an unknown product finds no match.
     with_category = parsed.join(F.broadcast(catalog), "product_id", "left")
     return (
         with_category

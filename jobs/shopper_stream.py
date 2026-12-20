@@ -40,7 +40,7 @@ SCOREBOARD_TRIGGER = "30 seconds"
 SCOREBOARD_WINDOW = "1 minute"
 # How long the scoreboard waits for late events before it stops updating a
 # minute. The feed's late events run to about 25 minutes, then jump to hours
-# (data_findings.md, finding 5); see the late-data ADR.
+# (data_findings.md, F-06); see the late-data ADR.
 LATE_EVENT_ALLOWANCE = "30 minutes"
 # The scoreboard's query name, checkpoint folder and table. A change to how the
 # scoreboard is counted that its saved state cannot absorb (incident drill 2)

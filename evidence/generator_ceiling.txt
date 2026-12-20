@@ -1,0 +1,13 @@
+Generator ceiling: writing to an empty scratch folder, not the landing folder, measured 2026-12-20 00:27:28 UTC on the host (Intel Core i7-10510U, 8 logical CPUs, 15.5 GiB)
+$ time python3 event_generator.py --cohort cohort_1 --out <scratch folder> --rate 40000 --minutes 0.25
+cohort   : cohort_1
+landing  : <scratch folder>
+duration : 0.25 min, paced to ~40000 events/s
+Ctrl-C to stop.
+  50 batches, 3992 rows, 39,961 events/s so far
+  ... 146 more progress lines ...
+  7400 batches, 598017 rows, 39,998 events/s so far
+achieved 39,995 events/s against a target of 40000, over 15.0s. Well short of the target means the generator itself is the bottleneck.
+7424 file(s), 599961 row(s) written.
+Row counts are per file as written. What reaches your tables is your problem to account for.
+python3 event_generator.py --cohort cohort_1 --out <scratch folder> --rate 40000 --minutes 0.25  11.73s user 0.45s system 80% cpu 15.084 total

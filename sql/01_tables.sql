@@ -4,7 +4,7 @@
 --       < sql/01_tables.sql
 
 -- The 26 products the feed sells; loaded by 02_product_catalog.sql. A row's
--- product decides its category on the scoreboard (data_findings.md, finding 11).
+-- product decides its category on the scoreboard (data_findings.md, F-12).
 CREATE TABLE IF NOT EXISTS product_catalog (
     product_id      text          PRIMARY KEY,
     category        text          NOT NULL,
@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS product_catalog (
 -- One row per distinct shopper event. event_key is a SHA-256 of the event's ID
 -- and its cleaned content, so an identical copy or a re-uploaded file maps to
 -- the same key and ON CONFLICT DO NOTHING drops it, while two different events
--- that share an event_id keep separate keys (data_findings.md, finding 4).
+-- that share an event_id keep separate keys (data_findings.md, F-05).
 CREATE TABLE IF NOT EXISTS shopper_events (
     event_key       char(64)      PRIMARY KEY,
     event_id        text          NOT NULL,
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS shopper_events (
     source_file     text          NOT NULL,
     loaded_at       timestamptz   NOT NULL DEFAULT clock_timestamp(),
     -- Quantity and price are only checked once a shopper commits to an item
-    -- (data_findings.md, findings 6 and 7); on a view they are not used.
+    -- (data_findings.md, F-07 and F-08); on a view they are not used.
     CONSTRAINT committed_events_are_priced CHECK (
         event_type = 'view' OR (quantity >= 1 AND unit_price_ghs IS NOT NULL)
     )
