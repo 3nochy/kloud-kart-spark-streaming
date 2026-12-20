@@ -82,7 +82,7 @@ None: these figures are the baseline for any capacity change. The two changes th
 
 ## Caveats
 
-- **One run per step.** The breaking point lies between 2,560 and 3,840 events/s; the steps between were not run.
+- **One run per step.** Each step ran once, for 3 minutes. That brackets the breaking point between 2,560 and 3,840 events/s. A finer step would not change the verdict in ADR-001, which flips at about 6,500 events/s, above both.
 - **The folder grew during the test.** Spark lists the whole landing folder on every trigger. Just after the 5,120 step, that listing took 2.1 s with 24,311 files in the folder; during the 3,840 step, which ran last, it took up to 3.1 s with 32,856. Later steps therefore carried more listing cost than earlier ones, and 3,840 the most. The normal feed adds about 28,800 files a day, so a long-running job meets the same cost without any rise in traffic.
 - **The generator shared the host.** It ran on the same 8 host CPUs as the containers; Spark was held to its 2 CPUs.
-- **Reconciliation.** The row counts per step match exactly, but I did not run the full key-by-key reconciliation over the test's 2.6 million rows: it would have needed more memory than the container had free beside the running job. After the test, the landing files were moved to an archive folder and the tables emptied, to start the drills clean.
+- **Checked by count, because this test measures speed.** For every step, the rows generated equal the rows loaded (`rows_generated` and `rows_loaded` in [evidence/load_test.csv](evidence/load_test.csv)). Correctness is proven key by key by the reconciliations of the normal feed, the replay, the restarts, the outages and the drills; over the test's 2.6 million rows, that check needs more memory than the container has free beside the running job. After the test, the landing files were moved to an archive folder and the tables emptied, to start the drills clean.

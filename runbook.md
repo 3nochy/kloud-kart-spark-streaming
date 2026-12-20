@@ -106,6 +106,8 @@ The email says how far behind the data is and which file has waited longest. Act
 3. **Running:** follow [Running but slow](#running-but-slow).
 4. **Confirm the recovery:** a `[RESOLVED]` email arrives about 30 s after the data is fresh again. If none comes within 5 minutes of a restart, check the job again.
 
+**`[DATABASE UNREACHABLE]`** means the alert service cannot reach the database, so it cannot measure freshness. Check `docker compose ps db`; if `db` is not running, start it with `docker compose up -d db`. The job retries its writes for at least 2 minutes, so after a short outage it carries on by itself: wait for the `[RESOLVED] ... database reachable again` email, then follow the usual `[FIRING]` steps if one arrives. If the outage was longer, the job has stopped: [Start the job](#start-the-job).
+
 The alert sends one email when data goes stale, one reminder every 30 minutes while it stays stale, and one when it recovers. It will fire for any stop longer than a few seconds, a planned one included.
 
 ## Running but slow
@@ -146,6 +148,8 @@ The job was killed while writing. Bring it back and prove nothing was lost or co
 
    It re-reads every landed file without the job's code and must end with `Result: everything matches`: every expected event stored once, no extra, every scoreboard count equal to what the files allow.
 7. If it reports a mismatch, do not delete anything; keep both output files and escalate.
+
+A rehearsal of this drill on a live feed, with its timeline, is written up in [postmortem.md](postmortem.md).
 
 ## Drill 2: a scoreboard change the checkpoint cannot absorb
 
@@ -205,8 +209,9 @@ Delete or move a query's checkpoint folder only while the job is stopped or no l
 |---|---|---|
 | The job crashed or was killed | **No, keep it** | It is how the restart finishes the in-flight batch and skips every file already done. |
 | A scoreboard change its state cannot absorb (Drill 2) | **Retire it** | Move it aside under a new name, as in Drill 2. Delete it only after the new version reconciles. |
-| The `events` checkpoint is damaged and the job cannot start | **Yes, as a last resort** | The job re-reads every file in the landing folder. Writes are idempotent, so nothing is stored twice, but the first batch takes as long as reading the whole folder. |
+| The `events` checkpoint is damaged and the job cannot start | **Yes, as a last resort** | The job re-reads every file in the landing folder. Writes are idempotent, so nothing is stored twice, but the first batch takes as long as reading the whole folder: 23 s for 1,420 files, with 0 new events and an exact reconciliation ([evidence/lost_checkpoint_folder.txt](evidence/lost_checkpoint_folder.txt)). |
 | The `scoreboard` checkpoint is damaged | **Yes, with a rebuild** | Its first batch rebuilds every minute from the landed files. Then clear its old progress records, which the proof would otherwise use: `psql_db "DELETE FROM stream_progress WHERE query_name = 'scoreboard'"`, before starting. |
+| A checkpoint in `checkpoints/topic` is lost (queue version, ADR-006) | **Yes, with a rebuild** | The job reads the topic again from its earliest message. Its batches are numbered from 0 again, so first clear the topic's per-file and per-batch records, with the job stopped: `docker compose exec -T db sh -c 'PGOPTIONS="-c search_path=topic" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -1 -c "DELETE FROM ingested_files" -c "DELETE FROM stream_progress"'` ([evidence/lost_checkpoint_topic.txt](evidence/lost_checkpoint_topic.txt)). Messages older than the topic's 7-day retention are gone, so this rebuilds only the last 7 days. |
 | The landing folder has been emptied or files deleted | **No** | Without the files, a deleted checkpoint cannot be rebuilt. Restore the files first. |
 
 ```bash

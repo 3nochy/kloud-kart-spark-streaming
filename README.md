@@ -17,12 +17,12 @@ A Spark Structured Streaming job that loads Kloud Kart's shopper-event feed into
 | 3. Latency report | [latency_report.md](latency_report.md) |
 | 4. Load test and "Is Spark justified at this volume?" | [load_test_report.md](load_test_report.md), [ADR-001](decisions/ADR-001-is-spark-justified.md) |
 | 5. Freshness alert | [jobs/freshness_alert.py](jobs/freshness_alert.py), [ADR-005](decisions/ADR-005-freshness-alert.md), [evidence/freshness_alert_demo.txt](evidence/freshness_alert_demo.txt) |
-| 6. Runbook | [runbook.md](runbook.md) |
+| 6. Runbook and post-mortem | [runbook.md](runbook.md), [postmortem.md](postmortem.md) (Drill 1, the job killed mid-batch, rehearsed on a live feed) |
 | 7. Memo to Nana | [client_memo.md](client_memo.md) |
 | 8. Improvement beyond the brief | [improvement.md](improvement.md) |
 | Stretch: swapping the folder for a queue | [ADR-006](decisions/ADR-006-queue-swap.md), [evidence/kafka_swap_proof.txt](evidence/kafka_swap_proof.txt) |
 
-Raw output for every figure in those documents is in [evidence/](evidence/).
+Raw output for every figure in those documents is in [evidence/](evidence/); [its index](evidence/README.md) gives each file's command and date.
 
 ## Improvement beyond the brief
 
@@ -50,9 +50,9 @@ Design decisions and their reasons are in [decisions/](decisions/).
 ### Where rows are checked, and where errors go
 
 - **Validation:** [jobs/feed_rules.py](jobs/feed_rules.py) applies the rules in this order: column count, blank `event_id`, unreadable `event_time` (four formats read), unknown `event_type`, product not in the catalog, quantity below 1 on a cart add or purchase, unusable price on a cart add or purchase. A row failing any rule goes to `quarantined_rows` with its raw line and the reason; it is never dropped or allowed to crash the job.
-- **Database errors:** [jobs/postgres_sink.py](jobs/postgres_sink.py) retries a failed transaction whole, 3 times, 5 s apart; after that the job stops and the freshness alert fires.
+- **Database errors:** [jobs/postgres_sink.py](jobs/postgres_sink.py) retries a failed transaction whole, 25 times 5 s apart, so the job keeps trying for at least 2 minutes and rides out a database restart. A 60-second outage during a live feed lost and doubled nothing ([evidence/database_outage.txt](evidence/database_outage.txt)). After that the job stops and the freshness alert fires.
 - **Diagnostics:** a failure to record a batch's progress is logged as a warning and does not stop loading.
-- **The alert service:** it logs and retries any error in a check, and keeps running.
+- **The alert service:** it logs and retries any error in a check, and keeps running. If the database stays unreachable for more than 30 s, it emails `[DATABASE UNREACHABLE]`, then an all-clear when it answers again.
 
 ## Prerequisites
 
@@ -106,7 +106,7 @@ Design decisions and their reasons are in [decisions/](decisions/).
    python3 event_generator.py --cohort cohort_1 --out ~/kloudkart-5b/landing
    ```
 
-7. **Check the result:** query the tables, or prove they match the files exactly, about a minute after the last file loads:
+7. **Check the result:** query the tables, or prove they match the files exactly. The check can run while the feed is live; files that landed in the last minute are listed as still arriving:
 
    ```bash
    docker compose exec spark sh -c 'cd /opt/kloudkart/jobs/tools && python3 reconcile.py \
@@ -119,7 +119,7 @@ Stopping, health checks and recovery are in [runbook.md](runbook.md).
 
 ## Tests
 
-31 tests, run inside the Spark container: 18 for the row rules, 8 for the alert's decisions, and 5 for the cart-to-purchase view. The view tests need the database; they write only inside a transaction that is rolled back.
+36 tests, run inside the Spark container: 18 for the row rules, 10 for the alert's decisions, 5 for the cart-to-purchase view and 3 for the per-file load record. The view and load-record tests need the database; they write only inside a transaction that is rolled back.
 
 ```bash
 docker compose exec spark sh -c 'PYTHONPATH=$(ls /opt/spark/python/lib/*.zip | tr "\n" ":") \
@@ -146,18 +146,19 @@ Each tool's header gives its exact command; the results are in [evidence/](evide
 ```
 .
 ├── client_memo.md, data_findings.md, improvement.md,
-│   latency_report.md, load_test_report.md, runbook.md   deliverables
+│   latency_report.md, load_test_report.md, postmortem.md,
+│   runbook.md                                           deliverables
 ├── decisions/            ADR-001 to ADR-006
 ├── docker-compose.yml    database, Spark, Mailpit, freshness alert (Redpanda for the stretch)
 ├── .env.example          every setting; copy to .env, which Git ignores
 ├── event_generator.py    the web team's feed simulator, unchanged
-├── evidence/             raw output behind every reported figure
+├── evidence/             raw output behind every reported figure, indexed in evidence/README.md
 ├── jobs/
 │   ├── shopper_stream.py   the streaming job: both queries
 │   ├── feed_rules.py       parsing and row checks
 │   ├── postgres_sink.py    transactional writes to PostgreSQL
 │   ├── freshness_alert.py  the alert service
-│   ├── tests/              unit and view tests
+│   ├── tests/              unit and database tests
 │   └── tools/              profiling, reconciliation, latency and load-test tools
 ├── spark/Dockerfile      Spark 4.1.3 with the PostgreSQL driver, psycopg and kafka-python
 └── sql/                  01 tables, 02 product catalog, 03 cart-to-purchase view
@@ -166,4 +167,4 @@ Each tool's header gives its exact command; the results are in [evidence/](evide
 ## Security
 
 - **No password is written anywhere in the repository.** Code and containers read the database password from the environment, which Compose fills from the git-ignored `.env`. Tools inside the containers connect with those same variables, or use `psql`'s local trust inside the database container.
-- **PostgreSQL is published on port `POSTGRES_PORT`** on every interface, as the lab's compose file sets it. On a shared network, change that mapping to `127.0.0.1:${POSTGRES_PORT:-5432}:5432`.
+- **Every published port listens on `127.0.0.1` only:** PostgreSQL (`POSTGRES_PORT`), the Spark UI, Mailpit and Redpanda can be reached from this machine, never from the network. The containers talk to each other by service name inside the Compose network. PostgreSQL also needs the password from `.env`.
