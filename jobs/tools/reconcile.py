@@ -9,7 +9,7 @@ defines it (feed_rules.event_key) without any Spark code. It then compares:
   files          every landed file in ingested_files with its row count
   scoreboard     every minute and category against the expected counts: each
                  distinct event once, left out only when it reached the
-                 scoreboard query older than that batch's watermark
+                 scoreboard query older than the previous batch's watermark
 
 Run it when no file is waiting to be loaded; it exits 1 if anything differs.
 
@@ -106,7 +106,10 @@ def expected_scoreboard(events, batch_of, watermarks):
         if batch not in watermarks:
             unknown.add(f"batch {batch}")
             continue
-        watermark = watermarks[batch]
+        # With two stateful steps (de-duplication, then counting) Spark drops a late row
+        # against the watermark the previous batch ran with, not the batch's own. It shows
+        # after a fresh start: batch 0 runs with none, so batch 1 drops nothing.
+        watermark = watermarks.get(batch - 1)
         if watermark is not None and event["event_time"] < watermark:
             too_late[event["event_type"]] += 1
             continue

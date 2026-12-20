@@ -1,0 +1,16 @@
+Reconciled at 2026-12-20 00:19:11 UTC
+Landing folder: 100 files, 7,896 rows; expected 7,733 distinct events and 105 distinct quarantined lines
+Expected events: 6,538 view, 970 cart_add, 225 purchase
+
+Raw events and quarantine
+  PASS  shopper_events: 7,733 rows; 0 expected keys missing, 0 keys not in the feed
+        stored: 6,538 view, 970 cart_add, 225 purchase
+  PASS  quarantined_rows: 105 rows; 0 missing, 0 unexpected
+  PASS  ingested_files: 100 files; 0 not loaded [], 0 with a different row count
+
+Scoreboard: query scoreboard, table category_scoreboard
+  PASS  never above the raw events: 0 of 197 minute-category counts exceed the distinct events
+  PASS  equal to the expected counts: 0 minute-category counts differ; totals 6,516 views, 966 cart_adds, 225 purchases
+        left out as later than the watermark: 22 view, 4 cart_add, 0 purchase
+
+Result: everything matches

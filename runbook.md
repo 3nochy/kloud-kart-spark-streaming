@@ -25,6 +25,8 @@ reconcile() { docker compose exec spark sh -c 'cd /opt/kloudkart/jobs/tools && p
     --landing /opt/kloudkart/landing --checkpoints /opt/kloudkart/checkpoints '"$*"; }
 ```
 
+Run `reconcile` at least a minute after the last file loaded: the scoreboard works in 30-second steps behind the raw table. If it fails only on `batches known`, or on scoreboard counts with every raw check passing, a scoreboard batch was still running: wait a minute and run it again.
+
 ## Start everything after a reboot
 
 ```bash
