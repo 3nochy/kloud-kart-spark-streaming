@@ -1,0 +1,2 @@
+step 3840, asked_rate 3840, minutes 3.0, started_utc 2026-12-19 23:52:59, files 8545, rows_generated 691228, rows_loaded 691228, achieved_rate 3832.6, latency_median_s 144.4, latency_p95_s 184.8, latency_max_s 191.7, files_over_30s 7154, drain_s 131, batches 9, batch_median_s 6.4, batch_max_s 127.4, batch_max_rows 251484, spark_cpu_avg_pct 180.5, spark_cpu_peak_pct 228.86, spark_mem_peak_mib 3269, db_cpu_avg_pct 12.0, db_cpu_peak_pct 118.56, generator_files 8545
+Freshness broke at step 3840; stopping.

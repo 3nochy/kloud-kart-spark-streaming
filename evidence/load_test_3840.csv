@@ -1,0 +1,2 @@
+step,asked_rate,minutes,started_utc,files,rows_generated,rows_loaded,achieved_rate,latency_median_s,latency_p95_s,latency_max_s,files_over_30s,drain_s,batches,batch_median_s,batch_max_s,batch_max_rows,spark_cpu_avg_pct,spark_cpu_peak_pct,spark_mem_peak_mib,db_cpu_avg_pct,db_cpu_peak_pct
+3840,3840,3.0,2026-12-19 23:52:59,8545,691228,691228,3832.6,144.4,184.8,191.7,7154,131,9,6.4,127.4,251484,180.5,228.86,3269,12.0,118.56

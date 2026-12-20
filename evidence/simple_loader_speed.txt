@@ -1,0 +1,16 @@
+Spark container 2 CPUs, 4096 MiB; one Python process, so one CPU used
+Files: 400; rows read: 31,657; distinct events: 30,986
+parse:      1.13 s = 28,031 rows/s
+write:      30,986 rows inserted then rolled back in 0.97 s = 32,007 rows/s
+both:       15,093 rows/s end to end
+scoreboard: 244 minute-category cells over the latest hour of shopper_events (2,486,369 events); median 1290 ms of 5 runs
+memory:     74 MiB peak for the whole run
+
+Spark container 2 CPUs, 4096 MiB; one Python process, so one CPU used
+Files: 5,000; rows read: 405,143; distinct events: 377,788
+parse:      15.62 s = 25,936 rows/s
+write:      377,788 rows inserted then rolled back in 15.69 s = 24,079 rows/s
+both:       12,940 rows/s end to end
+scoreboard: 244 minute-category cells over the latest hour of shopper_events (2,486,369 events); median 1600 ms of 5 runs
+memory:     433 MiB peak for the whole run
+
